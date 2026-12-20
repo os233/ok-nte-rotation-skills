@@ -1,0 +1,84 @@
+# ok-nte-rotation-benchmark
+
+在 `ok-nte` 轨外之境进行单半场 A/B 测轴与全站双半场验收，并离线汇总 MCP 日志、对比基线。完整的授权、安装、预检、执行与还原流程见 [SKILL.md](SKILL.md)。
+
+## 测轴入口
+
+| 入口 | 脚本 | 用途与结果 |
+| --- | --- | --- |
+| 单半场 | [scripts/run_upper_benchmark.py](scripts/run_upper_benchmark.py) | 只打上行线，适合迭代上行轴；确认转入下行线即停止并交还控制，成功返回 `upper_cleared` |
+| 全站双半场 | [scripts/run_full_station_benchmark.py](scripts/run_full_station_benchmark.py) | 连打上下行，验收全站通关；清站返回 `station_cleared`，日志包含转场时的 `BENCH_UPPER_*` 与清站时的 `BENCH_LOWER_*` |
+
+两者均作为 MCP `run-task` 入口运行，需在宿主根目录执行，且每轮只选一个：
+
+```powershell
+& $ProjectPython $McpCli --project $ProjectRoot run-task "$SkillRoot\scripts\run_upper_benchmark.py" --wait --timeout 900
+& $ProjectPython $McpCli --project $ProjectRoot run-task "$SkillRoot\scripts\run_full_station_benchmark.py" --wait --timeout 1200
+```
+
+全站 CLI `--timeout` 至少覆盖 `COMBAT_TIMEOUT * 2 + 120` 秒并另留启动余量，推荐 `1200`。超时不会停止任务，先按同一 run ID 查询，禁止重投；任务未确认终态前禁止 ok-use 输入和抢焦点。
+
+## 环境变量
+
+变量由 **MCP 服务进程** 读取，必须在启动服务前设置在其环境中；只给已连接 CLI 改变量不生效。默认值因入口而异：
+
+| 变量 | 默认（单半场 / 全站） | 范围与说明 |
+| --- | --- | --- |
+| `OK_NTE_BENCH_STATION` | `12` | 限时环线站号 `1–12` |
+| `OK_NTE_BENCH_UPPER_TEAM` | `1` / `3` | 轨外游戏预设 `1–4` |
+| `OK_NTE_BENCH_LOWER_TEAM` | 留空 / `2` | 非空或全站时取 `1–4`，且必须与 `OK_NTE_BENCH_UPPER_TEAM` 不同；单半场若上行预设调走下行全部角色导致下行空队，可设置它以补齐下行阵容，脚本仍会在进入下行线时立即停止 |
+| `OK_NTE_BENCH_COMBAT_TIMEOUT` | `180` / `360` | 每半场战斗墙钟 `1–600` 整秒，不含准备与转场等待 |
+| `OK_NTE_BENCH_POLL_INTERVAL` | `2.0` | HUD 采样间隔 `0.3–60` 秒 |
+| `OK_NTE_BENCH_ALLOW_LEAVE_STATION` | `0` | 仅允许 `0` 或 `1`；默认发现角色已在站内行线时停止。退出可能丢失进度，只有用户明确授权该次退出后才能在服务启动前设为 `1`，完成后恢复 `0` |
+
+双队全站须关闭固定队伍（`is_fixed: false`），并在角色中心逐角色绑定各自外置 `impl_id`，防止下行线被固定队覆盖实现。环境变量、预设与实现核对细节见 [SKILL.md](SKILL.md)。
+
+## 日志汇总与基线对比
+
+[scripts/summarize_benchmark.py](scripts/summarize_benchmark.py) 离线读取 MCP 运行目录下的 `status.json` 与 `run.log`，仅需 Python 3.12 标准库：
+
+```powershell
+& $ProjectPython "$SkillRoot\scripts\summarize_benchmark.py" $run --project $ProjectRoot --baseline $base
+& $ProjectPython "$SkillRoot\scripts\summarize_benchmark.py" $run --log-root "$ProjectRoot\logs\mcp" --json
+& $ProjectPython "$SkillRoot\scripts\summarize_benchmark.py" $run --project $ProjectRoot --include-excerpts
+```
+
+- `run`：MCP 运行 ID 或直接传入运行产物目录。
+- `--project`：在 `<项目目录>/logs/mcp/<run>` 下定位运行；`--log-root`：直接在指定根目录下定位 `<run>`。两者互斥；不传时默认使用当前目录下的 `logs/mcp/<run>`。
+- `--baseline`：传入基线运行 ID 或目录，按“本轮减基线”输出 HUD 耗时、脚本墙钟、声音动作数与动作计数等差值；全站且两轮都有完整双半场数据时，另列出分半场差值。通关状态、模式、站点、HUD 采样或日志不满足比较资格时不计算差值，并列出原因。
+- `--json`：输出机器可读 JSON。
+- `--include-excerpts`：额外输出每类最多 3 条 `ERROR`/`WARNING` 摘录，仅做基础脱敏，分享前需人工复查；默认只汇总告警类别与数量。
+
+指标定义、采样误差与 A/B 条件说明见 [references/metrics.md](references/metrics.md)。
+
+## 概念提示
+
+| 概念 | 含义 |
+| --- | --- |
+| 大世界编队 1–6 | 手机编队页的预设，可用 `ok-nte-open-team` 操作 |
+| 轨外预设 1–4 | 各半场选用的游戏阵容，对应 `OK_NTE_BENCH_UPPER_TEAM` / `OK_NTE_BENCH_LOWER_TEAM` |
+| 固定队伍槽位 | 宿主按队内位置绑定的实现，可能覆盖识别；双队全站须关闭 |
+| 工坊 `team.json` 0–3 | 外置包内从零开始的角色 `index`，与游戏预设编号不是同一概念 |
+
+进站前确认角色特征库非空且覆盖目标角色，并逐槽核对头像、顺序与实现；未知角色或空槽先修复再测。
+
+## 声音触发证据
+
+| 证据 | 能证明什么 |
+| --- | --- |
+| 1 全局声音开关开启 | 配置意图 |
+| 2 `BENCH_SOUND=listening` | 监听线程在运行 |
+| 3 捕获信号或匹配事件 | 音频进入识别流程 |
+| 4 `BENCH_SOUND_ACTIONS > 0` | 已执行声音动作；极限闪避仍需画面验证 |
+
+命令行 MCP 可能未启动 GUI 使用的声音服务。脚本尊重全局声音开关，开启时会初始化运行时并等待监听线程，失败则在进站前停止。复跑应保持声音设置与窗口状态一致。
+
+## 独立单测
+
+在仓库根目录执行：
+
+```powershell
+python -m unittest discover -s skills/ok-nte-rotation-benchmark/tests -v
+```
+
+单测使用 mock 宿主模块与临时日志，不连接游戏或 MCP；通过仅表示入口逻辑与离线汇总逻辑正确，不代表实机轴已验证。

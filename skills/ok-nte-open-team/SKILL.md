@@ -1,0 +1,20 @@
+---
+name: ok-nte-open-team
+description: Use ok-use to open the in-game team (编队) screen in 异环/NTE, select a preset team by number, and optionally enable it as the active team. Use when asked to open the team, switch to team 2/3/4, enable a team, or verify the active team through the visible UI.
+---
+
+# 大世界编队
+
+只在用户授权的可控窗口上操作。确认当前是大世界或编队页，战斗、副本或其他菜单中先停止并报告，未经授权不得退出挑战。`$OkUsePython` 指向已安装 ok-use 与 Pillow 的解释器，替换 `<skill-dir>` 为本 Skill 目录。
+
+```powershell
+& $OkUsePython "<skill-dir>/scripts/open_team.py"
+& $OkUsePython "<skill-dir>/scripts/open_team.py" --team 2
+& $OkUsePython "<skill-dir>/scripts/open_team.py" --team 2 --enable
+```
+
+三条命令依次为仅打开、预览预设、选择并启用。只执行符合请求的一条。预设范围 1–6，启用会改变当前队伍。预览已生效的预设时看到“已启用”也正常。
+
+大世界路径为 J、Esc、Esc、手机编队按钮。脚本按 16:9 客户区缩放至宽 1100 的坐标操作，使用前台输入并向 ok-use 传递 `keep_focus=True`，焦点表现取决于运行环境。多窗口时先核对目标，再用 `--hwnd` 指定十进制句柄。`--max-wait` 指定正秒数，默认 30。`--debug` 会暴露句柄和堆栈，只用于本地排查。
+
+运行结束后重新截图核对标题、左侧高亮和底部按钮。亮度只能推断按钮状态，无法验证高亮编号。启用后应显示“已启用”。遇到超时、遮挡或布局变化，先核实现场再决定是否重试。

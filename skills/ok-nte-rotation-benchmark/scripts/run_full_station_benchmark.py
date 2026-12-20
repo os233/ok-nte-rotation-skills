@@ -1,0 +1,282 @@
+"""MCP run-task entry for both halves, starting on the route map."""
+
+import os
+
+from src.events import communicate
+from src.sound_trigger.SoundCombatContext import SoundCombatContext
+from src.tasks.NTEOneTimeTask import NTEOneTimeTask
+from src.tasks.onetime.TracklessRealmTask import (
+    ROUTE_SPECIAL,
+    ROUTE_STATION_COUNT,
+    RoundAbort,
+    TracklessRealmTask,
+)
+
+
+class _Half:
+    def __init__(self):
+        self.first = None
+        self.sample_count = 0
+        self.tail = []
+        self.elapsed = 0.0
+        self.actions = 0
+        self.loaded = []
+        self.poll = None
+
+    def result(self):
+        last = self.tail[-1] if self.tail else None
+        seconds = None
+        if self.sample_count >= 2 and self.first and last:
+            start = int(self.first[:2]) * 60 + int(self.first[3:])
+            end = int(last[:2]) * 60 + int(last[3:])
+            if start >= end:
+                seconds = start - end
+        return {
+            "hud_first": self.first,
+            "hud_sample_count": self.sample_count,
+            "hud_last": last,
+            "hud_seconds": seconds,
+            "elapsed_sec": round(self.elapsed, 2),
+            "sound_actions": self.actions,
+            "loaded_chars": self.loaded,
+            "hud_samples_tail": self.tail,
+        }
+
+
+def _setting(key, default, low, high, convert=int):
+    name = "OK_NTE_BENCH_" + key
+    raw = os.getenv(name, str(default))
+    message = f"{name} must be {convert.__name__} in [{low}, {high}]"
+    try:
+        value = convert(raw)
+    except ValueError:
+        raise ValueError(message) from None
+    if not low <= value <= high:
+        raise ValueError(message)
+    return value
+
+
+class _CombatExecutorView:
+    """Expose the exclusive job's pause state to sound checks on both threads."""
+
+    def __init__(self, executor, job):
+        self.executor = executor
+        self.job = job
+
+    @property
+    def paused(self):
+        return (
+            self.job.cancel_requested
+            or self.executor.current_job is not self.job
+            or self.executor.exclusive_owner != self.job.owner
+            or not self.job.ignore_pause
+        )
+
+    def __getattr__(self, name):
+        return getattr(self.executor, name)
+
+
+class Task(TracklessRealmTask):
+    _sampling = False
+    _current_half = None
+    _combat_executor = None
+
+    @property
+    def executor(self):
+        return self._combat_executor or super().executor
+
+    def load_config(self):
+        """Keep the MCP task's temporary settings in memory."""
+        self.config = self.default_config.copy()
+
+    def reset_to_start(self):
+        pass
+
+    def verify_start_state(self):
+        return True
+
+    def _ensure_sound_ready(self):
+        if not self.sound_config.get("Enable Sound Trigger", True):
+            self.log_info("BENCH_SOUND=disabled")
+            return "disabled"
+        context = SoundCombatContext()
+        if not context.is_active:
+            communicate.start_success.emit()
+
+        def listening():
+            listener = context.listener
+            return listener is not None and listener.is_running
+
+        if not self.wait_until(listening, time_out=20, raise_if_not_found=False):
+            raise RuntimeError("Sound trigger enabled but listener unavailable")
+        self.log_info("BENCH_SOUND=listening")
+        return "listening"
+
+    def sleep_check(self):
+        super().sleep_check()
+        if self._sampling and not self._lower_handoff and not self.sleep_check_skip.check_combat:
+            self._sample_timer()
+
+    def _sample_timer(self):
+        half = self._halves[self._current_half]
+        if half.poll is not None and not half.poll.expired():
+            return
+        half.poll = self.clock.timer(timeout=self._interval)
+        with self.skip_sleep_checks() as skip:
+            skip.check_combat = True
+            value = self.read_station_timer()
+        if value is None or value > "10:00" or value[-2:] > "59":
+            return
+        half.sample_count += 1
+        if half.first is None:
+            half.first = value
+        half.tail.append(value)
+        del half.tail[:-6]
+
+    def _log_half(self, name):
+        for key, value in self._halves[name].result().items():
+            if key != "hud_samples_tail":
+                label = "ELAPSED" if key == "elapsed_sec" else key.upper()
+                self.log_info(f"BENCH_{name.upper()}_{label}={value}")
+
+    def _enter_lower(self):
+        if self._current_half == "upper" and not self._sampling:
+            self._current_half = "lower"
+            self._log_half("upper")
+
+    def info_set(self, key, value):
+        if key == "当前半场" and value == "下行线":
+            self._enter_lower()
+        return super().info_set(key, value)
+
+    def read_station_line(self, *, strict=False):
+        line = super().read_station_line(strict=strict)
+        if strict and line == "下行线":
+            self._enter_lower()
+        return line
+
+    def combat_once(self, wait_combat_time=200, max_combat_time=1200, *args, **kwargs):
+        half = self._halves[self._current_half]
+        remaining = self._timeout - half.elapsed
+        if remaining <= 0:
+            raise RoundAbort(f"{self._current_half} combat timeout")
+        start = self.clock.now()
+        seq_start = self.sound_action_seq
+        executor = self.executor
+        job = executor.current_job
+        if (
+            executor.paused
+            and executor.current_task is self
+            and job is not None
+            and job.ignore_pause
+            and job.owner == executor.exclusive_owner
+            and (job.owner or "").startswith("mcp:")
+        ):
+            self._combat_executor = _CombatExecutorView(executor, job)
+        self._sampling = True
+        try:
+            self._sample_timer()
+            result = super().combat_once(
+                wait_combat_time, min(max_combat_time, remaining), *args, **kwargs
+            )
+        finally:
+            self._combat_executor = None
+            self._sampling = False
+            half.elapsed += self.clock.now() - start
+            half.actions += self.sound_action_seq - seq_start
+            half.loaded = [(type(c).__name__, type(c).__module__) for c in self.chars]
+            if self._lower_handoff:
+                self._enter_lower()
+        if half.elapsed >= self._timeout:
+            raise RoundAbort("Half combat timeout")
+        return result
+
+    def leave_station_if_inside(self):
+        # The host can also call this hook during navigation recovery.
+        if os.getenv("OK_NTE_BENCH_ALLOW_LEAVE_STATION", "0") == "1":
+            return super().leave_station_if_inside()
+        line = self.read_station_line()
+        if line:
+            raise RuntimeError(
+                f"Already inside station ({line}). Obtain user authorization before setting "
+                "OK_NTE_BENCH_ALLOW_LEAVE_STATION=1"
+            )
+
+    def run(self):
+        if os.getenv("OK_NTE_BENCH_ALLOW_LEAVE_STATION", "0") not in ("0", "1"):
+            raise ValueError("OK_NTE_BENCH_ALLOW_LEAVE_STATION must be 0 or 1")
+        station = _setting("STATION", 12, 1, ROUTE_STATION_COUNT[ROUTE_SPECIAL])
+        team = _setting("UPPER_TEAM", 3, 1, 4)
+        lower_team = _setting("LOWER_TEAM", 2, 1, 4)
+        timeout = _setting("COMBAT_TIMEOUT", 360, 1, 600)
+        interval = _setting("POLL_INTERVAL", 2.0, 0.3, 60, float)
+        if lower_team == team:
+            raise ValueError("OK_NTE_BENCH_LOWER_TEAM must be 1-4 and different from upper")
+
+        original = self.config
+        temporary = {
+            "_timeout": timeout,
+            "_interval": interval,
+            "_current_half": "upper",
+            "_halves": {"upper": _Half(), "lower": _Half()},
+            "_confirm_dialog_stuck": 0,
+            "_preset_baselines": {},
+            "_watch_line_switch": False,
+            "_lower_handoff": False,
+            "_line_poll_timer": None,
+            "_sampling": False,
+            "_combat_executor": None,
+            "STATION_MAX_SECONDS": max(self.STATION_MAX_SECONDS, timeout * 2 + 120),
+        }
+        previous = {key: vars(self)[key] for key in temporary if key in vars(self)}
+        try:
+            vars(self).update(temporary)
+            self.config = {
+                **original,
+                self.CONF_ROUTE: ROUTE_SPECIAL,
+                self.CONF_UPPER_TEAM: team,
+                self.CONF_LOWER_TEAM: lower_team,
+            }
+            NTEOneTimeTask.run(self)
+            self.leave_station_if_inside()
+            sound = self._ensure_sound_ready()
+            self.start_rounds()
+            self._reset_combat_state()
+            if not self.is_route_panel_open():
+                try:
+                    self.open_route_panel()
+                except RoundAbort:
+                    self.ensure_main(in_world=True)
+                    try:
+                        self.open_route_panel()
+                    except RoundAbort:
+                        self.open_rail_realm_page()
+                        self.travel_to_platform(ROUTE_SPECIAL)
+                        self.open_route_panel()
+            self.select_route(ROUTE_SPECIAL)
+            self.run_station(ROUTE_SPECIAL, station, first=True)
+            upper, lower = self._halves["upper"], self._halves["lower"]
+            if not upper.loaded or not lower.loaded:
+                raise RoundAbort("Missing combat data for one or both halves")
+            self._log_half("lower")
+            self.log_info(f"BENCH_SOUND_ACTIONS={upper.actions + lower.actions}")
+            return {
+                "status": "station_cleared",
+                "mode": "full",
+                "combat_timeout": timeout,
+                "poll_interval": interval,
+                "sound": sound,
+                "sound_actions": upper.actions + lower.actions,
+                "station": station,
+                "upper_team": team,
+                "lower_team": lower_team,
+                "total_elapsed_sec": round(upper.elapsed + lower.elapsed, 2),
+                "upper": upper.result(),
+                "lower": lower.result(),
+            }
+        finally:
+            self.config = original
+            for key in temporary:
+                vars(self).pop(key, None)
+            vars(self).update(previous)
+            self._reset_combat_state()

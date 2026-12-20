@@ -1,0 +1,113 @@
+---
+name: ok-nte-rotation-benchmark
+description: 在 ok-nte 轨外之境进行单半场 A/B 测轴（run_upper_benchmark.py）与全站双半场验收（run_full_station_benchmark.py），采样 HUD 倒计时，汇总 MCP 日志并对比外置轴改动前后的耗时、角色动作和严格路线。也适用于只读复盘已有运行。
+---
+
+# 轨外之境单半场与全站双半场测轴
+
+用 `run_upper_benchmark.py` 迭代上行轴，确认转入下行即停。用 `run_full_station_benchmark.py` 连打上下行，验收全站通关。
+
+只读复盘按第 1 步设置路径后直接到第 5 步。安装、改队、提权和游戏输入须在用户授权范围内，仅通过可见 UI、截图、OCR 和普通键鼠交互。不要输出令牌、账号、本机路径或原始截图。
+
+## 1. 离线校验
+
+按[写轴 Skill](../ok-nte-rotation-authoring/SKILL.md)校验包。将 `$ProjectRoot` 设为宿主目录，`$ProjectPython` 为宿主解释器，`$SkillRoot` 为本 Skill 目录，`$McpCli` 为外部 MCP CLI 脚本路径。实机命令在宿主根目录运行，离线汇总仅需标准库。
+
+| 概念 | 含义 |
+|---|---|
+| 大世界编队 1–6 | 手机编队页的预设 |
+| 轨外预设 1–4 | 各半场选用的游戏阵容 |
+| 固定队伍槽位 | 宿主按队内位置绑定的实现，可能覆盖识别 |
+| 工坊 team.json 0–3 | 包内从零开始的角色 index |
+
+进站前确认角色特征库非空且覆盖目标角色，逐槽核对头像、顺序和实现。未知角色或空槽先修复再测。
+
+## 2. 安装与启用
+
+记录原外置包版本、固定队伍开关和槽位、游戏编队与环境变量。安装新迭代前先备份上一已验证版本，便于回退时快速恢复。通过工坊安装或更新已审查的外置包，按游戏预设核对角色顺序和实现。
+
+**双队全站须关闭固定队伍**。上下行使用两套角色不重合的外置队时，关闭固定队伍（`is_fixed: false`），在角色中心逐角色绑定各自的外置 `impl_id`，防止切入下行线后固定队覆盖下行角色实现。
+
+确认限时环线和目标站已解锁，切到简中客户端的轨外之境路线图，右侧应有站点票号。单半场默认只套用上行预设，全站套用上下行两套预设。提交前将光标停在路线图上方空白处，避开编队头像及其悬浮区域。若首位头像核验不一致，先确认任务终态和空闲，再检查光标与预设行，不降低相似度阈值。
+
+## 3. 提权与预检
+
+变量由 **MCP 服务进程** 读取，启动前在其环境中设置。只给已连接的 CLI 改变量不会生效。默认值如下。
+
+| 变量 | 默认（单半场 / 全站） | 范围 |
+| --- | ---: | --- |
+| OK_NTE_BENCH_STATION | 12 | 限时环线站号 1–12 |
+| OK_NTE_BENCH_UPPER_TEAM | 1 / 3 | 游戏预设 1–4 |
+| OK_NTE_BENCH_LOWER_TEAM | 留空 / 2 | 游戏预设 1–4，且与 OK_NTE_BENCH_UPPER_TEAM 不同 |
+| OK_NTE_BENCH_COMBAT_TIMEOUT | 180 / 360 | 每半场战斗墙钟 1–600 整秒，不含准备与转场等待 |
+| OK_NTE_BENCH_POLL_INTERVAL | 2.0 | HUD 采样间隔 0.3–60 秒 |
+| OK_NTE_BENCH_ALLOW_LEAVE_STATION | 0 | 仅允许 0 或 1 |
+
+发现站内行线默认停止。退出可能丢失进度，只有用户明确授权该次退出后才能在服务启动前设置 `OK_NTE_BENCH_ALLOW_LEAVE_STATION=1`，完成后恢复。全站 CLI `--timeout` 至少覆盖 `COMBAT_TIMEOUT * 2 + 120` 秒，另留启动余量，调高战斗预算也要调高 CLI 上限。
+
+单半场测轴时，若上行预设会调走下行阵容的全部角色，导致下行空队，可设置 `OK_NTE_BENCH_LOWER_TEAM` 补齐下行阵容，脚本仍在进入下行线时立即停止，不进行下行战斗。
+
+`OK_NTE_BENCH_COMBAT_TIMEOUT` 在 `run_upper_benchmark.py` 中默认 180 秒，在 `run_full_station_benchmark.py` 中默认每半场 360 秒。全站推荐 CLI 使用 `--timeout 1200`，为准备和转场留出时间。
+
+确认唯一窗口、实时画面和服务。HTGame.exe 为高完整性时，获授权后用 ok-use 的 `launch(elevated=True)` 或在管理员终端启动匹配权限的服务。已有匹配实例时直接预检。需要新服务时在独立终端执行下面的启动命令。
+
+```powershell
+& $ProjectPython -m ok mcp --config src.config:config --port 0
+```
+
+在客户端终端分别运行以下命令。确认项目一致、在线、空闲，且没有其他 GUI 任务或常驻自动战斗抢输入。任一失败就停。
+
+```powershell
+& $ProjectPython $McpCli --project $ProjectRoot preflight --check-mcp
+& $ProjectPython $McpCli --project $ProjectRoot assert-idle --check-mcp
+```
+
+## 4. 执行测轴
+
+每轮只选一个入口。单半场 A/B 迭代用以下命令。
+
+```powershell
+& $ProjectPython $McpCli --project $ProjectRoot run-task "$SkillRoot\scripts\run_upper_benchmark.py" --wait --timeout 900
+```
+
+全站双半场验收用以下命令。清站后应看到 `station_cleared`，日志中应有转场时输出的 `BENCH_UPPER_*` 和清站时输出的 `BENCH_LOWER_*`。
+
+```powershell
+& $ProjectPython $McpCli --project $ProjectRoot run-task "$SkillRoot\scripts\run_full_station_benchmark.py" --wait --timeout 1200
+```
+
+新启动提权 MCP 后，首次 `run-task` 偶发 WGC 报错 `Selected capture method is not supported`。仅在确认失败于 `phase == "preparing"` 且 `active_runs` 为空时重试一次。`phase == "running"` 时禁止重投。
+
+`run_upper_benchmark.py` 打开路线图失败后先用 `ensure_main(in_world=True)` 恢复，再原地重试一次 `open_route_panel()`，仍失败才传送。入战前每轮先用 `handle_buff_popup()` 处理每日增益弹窗，再走向触发点。
+
+命令行 MCP 可能未启动 GUI 使用的声音服务。脚本尊重全局声音开关，开启时通过项目启动事件初始化运行时并等待监听线程，失败会在进站前停止。声音测轴须同时确认 `BENCH_SOUND=listening` 和 `BENCH_SOUND_ACTIONS > 0`，后者是实际执行的声音动作数，不能证明触发极限闪避。复跑应保持声音设置和窗口状态一致。
+
+保存提交返回的 run_id。排队、运行、停止中或状态未知时禁止 ok-use 输入和抢焦点。超时不会停止任务，先用 `wait` 查询同一 ID，禁止重投。单半场脚本仅调用一次战斗，监测到下行即交还控制，未确认转场会失败。确认终态后再执行下面的空闲检查，成功后才用 ok-use 截图核对行线。
+
+```powershell
+$run = '替换为本轮ID'
+& $ProjectPython $McpCli --project $ProjectRoot assert-idle --check-mcp --run-id $run
+```
+
+## 5. 汇总与前后对比
+
+将 `$run` 和 `$base` 分别设为本轮与基线的运行 ID。全站运行时，`summarize_benchmark.py` 自动输出 `upper` / `lower` 分半场统计。两轮都有完整双半场数据时，`--baseline` 还会分别列出 HUD 耗时、脚本墙钟和声音动作数的差值（本轮减基线）。
+
+```powershell
+& $ProjectPython "$SkillRoot\scripts\summarize_benchmark.py" $run --project $ProjectRoot --baseline $base
+& $ProjectPython "$SkillRoot\scripts\summarize_benchmark.py" $run --log-root "$ProjectRoot\logs\mcp" --json
+& $ProjectPython "$SkillRoot\scripts\summarize_benchmark.py" $run --project $ProjectRoot --include-excerpts
+```
+
+默认仅汇总告警类别与数量。摘录仅作基础脱敏，分享前人工复查。比较资格不足时不计算差值。详见[指标口径](references/metrics.md)。
+
+| 声音证据 | 能证明什么 |
+|---|---|
+| 1 全局开关开启 | 配置意图 |
+| 2 `BENCH_SOUND=listening` | 监听线程在运行 |
+| 3 捕获信号或匹配事件 | 音频进入识别流程 |
+| 4 `BENCH_SOUND_ACTIONS > 0` | 已执行声音动作，极限闪避仍需画面验证 |
+
+## 6. 清理和还原
+
+即使失败也先核实终态和空闲。只关闭本轮启动的 MCP，恢复环境变量、逐角色绑定、固定队伍、外置包和游戏编队并复核。脚本仅恢复自身内存配置，游戏可能停在下行线。未授权退出挑战时保留现场并报告，不继续战斗或领奖。

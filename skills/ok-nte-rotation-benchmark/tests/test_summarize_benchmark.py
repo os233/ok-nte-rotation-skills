@@ -1,0 +1,88 @@
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import json
+import io
+import tempfile
+from contextlib import redirect_stdout
+from unittest.mock import patch
+
+import summarize_benchmark as sb
+
+
+class Summary(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(dir=ROOT)
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.log = self.folder / "run.log"
+        self.status = self.folder / "status.json"
+        self.status.write_text(json.dumps(dict(state="completed", result=dict(
+            status="upper_cleared", station=1, mode="upper", hud_first="09:59",
+            hud_last="09:12", hud_sample_count=2))), encoding="utf8")
+
+    def test_parse(self):
+        for raw in ('{"ok":true}', "{'ok': True}"):
+            self.assertEqual(sb.parse_result(raw), {"ok": True})
+
+    def test_duration(self):
+        self.assertEqual(sb.hud_duration("10:00", "09:01"), 59)
+        self.assertIsNone(sb.hud_duration("10:00", "10:00", 1))
+        self.assertIsNone(sb.hud_duration("09:01", "10:00", 2))
+
+    def test_missing(self):
+        data = sb.summarize(self.folder)
+        self.assertFalse(data["log_available"])
+        self.assertEqual(data["hud_seconds"], 47)
+        self.assertIsNone(data["total_actions"])
+
+    def test_incomplete(self):
+        self.status.write_text('{"state":"failed"}')
+        self.log.write_text("BENCH_UPPER_HUD_FIRST=09:59\nBENCH_UPPER_HUD_LAST=09:40\n"
+                            "BENCH_UPPER_HUD_SAMPLE_COUNT=3\n")
+        data = sb.summarize(self.folder)
+        self.assertTrue(data["station_incomplete"])
+        self.assertEqual(data["halves"]["upper"]["hud_seconds"], 19)
+        self.assertIsNone(data["hud_seconds"])
+
+    def test_private_cli(self):
+        fake = "X:" + "\\Users\\" + "example\\file"
+        self.log.write_text(f"WARNING private {fake} token=hidden\nERROR Bearer hidden\n")
+        for options in ([], ["--include-excerpts"]):
+            args = ["summary", self.folder.name, "--log-root", str(ROOT), "--json", *options]
+            with patch.object(sys, "argv", args), redirect_stdout(io.StringIO()) as out:
+                sb.main()
+            text = out.getvalue()
+            self.assertNotIn("example", text)
+            self.assertNotIn("hidden", text)
+            self.assertEqual("private" in text, bool(options))
+            self.assertEqual("<USER_DIR>" in text, bool(options))
+            self.assertEqual(json.loads(text)["issues"]["WARNING"]["count"], 1)
+
+    def test_compare(self):
+        self.log.touch()
+        data = sb.summarize(self.folder)
+        self.assertTrue(sb.compare(data, data)["comparable"])
+        for change in (dict(mode="full"), dict(station=2), dict(status="failed"), dict(hud_seconds=None)):
+            result = sb.compare(data, dict(data, **change))
+            self.assertFalse(result["comparable"])
+            self.assertIsNone(result["delta"])
+            with redirect_stdout(io.StringIO()) as out:
+                sb.display_comparison(result)
+            self.assertIn("n/a", out.getvalue())
+            self.assertNotIn("Nones", out.getvalue())
+
+    def test_full(self):
+        half = {"hud_first": "09:59", "hud_last": "09:40", "hud_sample_count": 2}
+        result = dict(station=1, status="station_cleared", upper=half,
+                      lower=dict(half, hud_first="09:30", hud_last="09:10"))
+        self.status.write_text(json.dumps(dict(state="completed", result=result)))
+        self.log.touch()
+        data = sb.summarize(self.folder)
+        self.assertEqual(data["hud_seconds"], 49)
+        self.assertEqual(sb.compare(data, data)["delta"]["halves"]["upper"]["hud_seconds"], 0)
+        self.assertFalse(sb.compare(data, dict(data, station=None))["comparable"])
+        self.assertEqual(sb._resolve_dir(Path("id"), project=ROOT), ROOT / "logs/mcp/id")

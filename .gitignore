@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+logs/
+downloads/
+configs/
+*.png
+*.jpg
+*.jpeg
+.pytest_cache/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,9 @@
+{
+  "format_version": 1,
+  "name": "Example Rotation",
+  "author": "Example",
+  "version": "1.0.0",
+  "slots": [
+    {"index": 0, "kind": "external", "file": "rotation_template.py", "class_name": "ExampleRotation"}
+  ]
+}
