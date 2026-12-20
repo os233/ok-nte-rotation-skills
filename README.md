@@ -2,6 +2,12 @@
 
 面向 `ok-nte` 外置写轴与轨外之境任务验轴的配套 Skill 集合。单仓库包含 3 个独立的 Skill，既可单独安装，也可配合形成“写轴 → 校验 → 实机测轴 → 日志复盘”的流程。
 
+公开仓库：<https://github.com/os233/ok-nte-rotation-skills>
+
+```powershell
+git clone https://github.com/os233/ok-nte-rotation-skills.git
+```
+
 ## 包含的 Skill
 
 | Skill 目录 | 用途 | 关键脚本与资源 | 运行依赖 |
@@ -14,12 +20,12 @@
 
 ## 前置依赖
 
-以下依赖均为外部前置条件，不随本仓库捆绑或安装：
+以下依赖均为外部前置条件，不随本仓库捆绑或安装。已核实的兼容基线为 **`ok-script 3.0.28` / Python 3.12（`>=3.12,<3.13`）**；该基线仅表示已在上述版本组合上验证，不代表已验证更低或更高版本。
 
 - **`ok-nte`**：支持**无参 Planner API** 的当前宿主版本。当前兼容基线为 `describe_role()`、`combat_plan()`、`combat_policies()`、`switch_in_guard(from_char, has_intro)` 以及 `plan.register`、路线、保留、窗口等公开接口（见 [`references/api_reference.md`](skills/ok-nte-rotation-authoring/references/api_reference.md)）；不声明最低版本，宿主升级后请按目标版本的公开接口与工坊加载规则重新核对。测轴脚本还依赖宿主的 `TracklessRealmTask`、`SoundCombatContext`、MCP 服务与 `logs/mcp` 运行日志结构。`$ProjectRoot` 指向宿主目录，`$ProjectPython` 指向宿主解释器。
 - **`ok-use`**：用于观察桌面窗口并发送普通键鼠输入。`open_team.py` 必须用已安装 `ok-use` 与 Pillow 的解释器运行（`$OkUsePython`）。游戏进程为高完整性时，需获授权后以匹配权限启动服务。
 - **`ok-use-ok-mcp-orchestration`**：用于协调 ok-use 窗口观察与 ok-nte MCP 任务执行，包括实机验收、任务重载、排查 `run` 卡住或领取失败，以及两套工具之间的输入交接。
-- **Python 3.12**：离线校验、分类、日志汇总与单元测试均只使用标准库；`open_team.py` 例外，需使用带 `ok-use` 与 Pillow 的解释器。
+- **Python 3.12（`>=3.12,<3.13`）**：离线校验、分类、日志汇总与单元测试均只使用标准库；`open_team.py` 例外，需使用带 `ok-use` 与 Pillow 的解释器。
 
 ## 多宿主安装
 
@@ -30,7 +36,7 @@
 - `~/.codebuddy/skills/`
 - `~/.claude/skills/`
 
-三个目录为 `ok-nte-open-team`、`ok-nte-rotation-authoring`、`ok-nte-rotation-benchmark`。每个 Skill 目录自带 `SKILL.md`、`scripts/`、`references/` 等资源，可独立加载。避免在多个位置同时保留同名旧副本，以免宿主重复加载或命中过期版本；更新时整体替换对应目录。
+三个目录为 `ok-nte-open-team`、`ok-nte-rotation-authoring`、`ok-nte-rotation-benchmark`。每个 Skill 目录自带 `SKILL.md` 和 `scripts/`，并按需提供 `references/` 等资源，可独立加载。避免在多个位置同时保留同名旧副本，以免宿主重复加载或命中过期版本；更新时整体替换对应目录。
 
 ## 端到端使用示例
 
