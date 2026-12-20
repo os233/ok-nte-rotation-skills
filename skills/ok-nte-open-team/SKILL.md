@@ -5,7 +5,7 @@ description: Use ok-use to open the in-game team (编队) screen in 异环/NTE, 
 
 # 大世界编队
 
-只在用户授权的可控窗口上操作。确认当前是大世界或编队页，战斗、副本或其他菜单中先停止并报告，未经授权不得退出挑战。`$OkUsePython` 指向已安装 ok-use 与 Pillow 的解释器，替换 `<skill-dir>` 为本 Skill 目录。
+只在用户授权的可控窗口上操作。确认当前是大世界或编队页，战斗、副本或其他菜单中先停止并报告，未经授权不得退出挑战。`$OkUsePython` 指向已安装 [ok-use](https://github.com/ok-oldking/ok-use) 与 Pillow 的解释器，替换 `<skill-dir>` 为 [ok-nte-rotation-skills](https://github.com/os233/ok-nte-rotation-skills) 中的 `skills/ok-nte-open-team` 目录或其安装目录。
 
 ```powershell
 & $OkUsePython "<skill-dir>/scripts/open_team.py"

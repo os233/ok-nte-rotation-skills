@@ -11,7 +11,7 @@ description: 在 ok-nte 轨外之境进行单半场 A/B 测轴（run_upper_bench
 
 ## 1. 离线校验
 
-按[写轴 Skill](../ok-nte-rotation-authoring/SKILL.md)校验包。将 `$ProjectRoot` 设为宿主目录，`$ProjectPython` 为宿主解释器，`$SkillRoot` 为本 Skill 目录，`$McpCli` 为外部 MCP CLI 脚本路径。实机命令在宿主根目录运行，离线汇总仅需标准库。
+按[写轴 Skill](../ok-nte-rotation-authoring/SKILL.md)校验包。将 `$ProjectRoot` 设为 [ok-nte](https://github.com/BnanZ0/ok-nte) 宿主目录，`$ProjectPython` 为宿主解释器，`$SkillRoot` 为本 Skill 目录，`$McpCli` 为 [ok-use-ok-mcp-orchestration](https://github.com/os233/ok-use-ok-mcp-orchestration) 的 MCP CLI 脚本路径。实机命令在宿主根目录运行，离线汇总仅需标准库。
 
 | 概念 | 含义 |
 |---|---|
@@ -49,7 +49,7 @@ description: 在 ok-nte 轨外之境进行单半场 A/B 测轴（run_upper_bench
 
 `OK_NTE_BENCH_COMBAT_TIMEOUT` 在 `run_upper_benchmark.py` 中默认 180 秒，在 `run_full_station_benchmark.py` 中默认每半场 360 秒。全站推荐 CLI 使用 `--timeout 1200`，为准备和转场留出时间。
 
-确认唯一窗口、实时画面和服务。HTGame.exe 为高完整性时，获授权后用 ok-use 的 `launch(elevated=True)` 或在管理员终端启动匹配权限的服务。已有匹配实例时直接预检。需要新服务时在独立终端执行下面的启动命令。
+确认唯一窗口、实时画面和服务。HTGame.exe 为高完整性时，获授权后用 [ok-use](https://github.com/ok-oldking/ok-use) 的 `launch(elevated=True)` 或在管理员终端启动匹配权限的服务。已有匹配实例时直接预检。需要新服务时在独立终端执行下面的启动命令。
 
 ```powershell
 & $ProjectPython -m ok mcp --config src.config:config --port 0

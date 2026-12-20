@@ -7,6 +7,8 @@ description: Write, review, port, or debug ok-nte combat rotations (轴/出招�
 
 ## 外置包编写（默认）
 
+查角色技能、增益、循环与命座时，可参考社区 Wiki（[哔哩哔哩 Wiki](https://wiki.biligame.com/yh/)、[Fandom](https://neverness-to-everness.fandom.com/)、[nte.hq1.pro](https://nte.hq1.pro/)、[everness.info](https://everness.info/zh-Hans)）。数值、时长和判定需对照游戏内说明、实机表现与上游 [ok-nte](https://github.com/BnanZ0/ok-nte) 的实际实现核实。工坊社区角色与出招表代码见 [ok-nte-char-code](https://github.com/BnanZ0/ok-nte-char-code)。
+
 无需完整宿主源码或 Git 提交。以 Skill 目录为工作目录，将 [清单](assets/team.json) 与 [角色模板](assets/rotation_template.py) 复制到空包目录，按游戏顺序填写槽位、类名、作者和版本。先按[学习路线](references/learning-map.md)实现单角色，再按 [API 速查](references/api_reference.md) 与[合轴清单](references/synergy-checklist.md)设计全队。
 
 ```powershell

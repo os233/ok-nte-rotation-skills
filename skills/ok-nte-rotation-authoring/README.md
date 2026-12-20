@@ -10,6 +10,10 @@
 | 既有包审查与迁移 | 收到下载的工坊 ZIP、旧写法包或需要排查的轴 | 先用 `classify_plan.py` 静态分类，识别旧 API、内部访问和固定轴；按 [references/legacy-and-fixed-axis.md](references/legacy-and-fixed-axis.md) 逐步替换为公开接口，再运行严格校验 |
 | `ok-nte` 源码贡献 | 目标明确是修改宿主而非仅写外置包 | 核对目标版本的 `BaseChar`、`Planner` 公开接口和工坊加载规则，遵循宿主贡献说明，执行相关测试并说明兼容性变化；提交与发布按用户授权处理 |
 
+## 写轴参考
+
+查角色技能、增益、循环与命座时，可参考社区 Wiki（[哔哩哔哩 Wiki](https://wiki.biligame.com/yh/)、[Fandom](https://neverness-to-everness.fandom.com/)、[nte.hq1.pro](https://nte.hq1.pro/)、[everness.info](https://everness.info/zh-Hans)）。数值、时长和判定需对照游戏内说明、实机表现与上游 [ok-nte](https://github.com/BnanZ0/ok-nte) 的实际实现核实。工坊社区角色与出招表代码见 [ok-nte-char-code](https://github.com/BnanZ0/ok-nte-char-code)。
+
 ## classify_plan.py 与 validate_package.py
 
 两者都只做静态分析，不导入或执行包内代码，但用途不同。

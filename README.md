@@ -2,7 +2,7 @@
 
 面向 `ok-nte` 外置写轴与轨外之境任务验轴的配套 Skill 集合。单仓库包含 3 个独立的 Skill，既可单独安装，也可配合形成“写轴 → 校验 → 实机测轴 → 日志复盘”的流程。
 
-公开仓库：<https://github.com/os233/ok-nte-rotation-skills>
+本仓库 [ok-nte-rotation-skills](https://github.com/os233/ok-nte-rotation-skills) 提供三个 Skill，工坊社区角色与出招表代码见 [ok-nte-char-code](https://github.com/BnanZ0/ok-nte-char-code)。
 
 ```powershell
 git clone https://github.com/os233/ok-nte-rotation-skills.git
@@ -22,10 +22,19 @@ git clone https://github.com/os233/ok-nte-rotation-skills.git
 
 以下依赖均为外部前置条件，不随本仓库捆绑或安装。已核实的兼容基线为 **`ok-script 3.0.28` / Python 3.12（`>=3.12,<3.13`）**；该基线仅表示已在上述版本组合上验证，不代表已验证更低或更高版本。
 
-- **`ok-nte`**：支持**无参 Planner API** 的当前宿主版本。当前兼容基线为 `describe_role()`、`combat_plan()`、`combat_policies()`、`switch_in_guard(from_char, has_intro)` 以及 `plan.register`、路线、保留、窗口等公开接口（见 [`references/api_reference.md`](skills/ok-nte-rotation-authoring/references/api_reference.md)）；不声明最低版本，宿主升级后请按目标版本的公开接口与工坊加载规则重新核对。测轴脚本还依赖宿主的 `TracklessRealmTask`、`SoundCombatContext`、MCP 服务与 `logs/mcp` 运行日志结构。`$ProjectRoot` 指向宿主目录，`$ProjectPython` 指向宿主解释器。
-- **`ok-use`**：用于观察桌面窗口并发送普通键鼠输入。`open_team.py` 必须用已安装 `ok-use` 与 Pillow 的解释器运行（`$OkUsePython`）。游戏进程为高完整性时，需获授权后以匹配权限启动服务。
-- **`ok-use-ok-mcp-orchestration`**：用于协调 ok-use 窗口观察与 ok-nte MCP 任务执行，包括实机验收、任务重载、排查 `run` 卡住或领取失败，以及两套工具之间的输入交接。
+- **[ok-nte](https://github.com/BnanZ0/ok-nte)**：支持**无参 Planner API** 的当前宿主版本。当前兼容基线为 `describe_role()`、`combat_plan()`、`combat_policies()`、`switch_in_guard(from_char, has_intro)` 以及 `plan.register`、路线、保留、窗口等公开接口（见 [`references/api_reference.md`](skills/ok-nte-rotation-authoring/references/api_reference.md)）；不声明最低版本，宿主升级后请按目标版本的公开接口与工坊加载规则重新核对。测轴脚本还依赖宿主的 `TracklessRealmTask`、`SoundCombatContext`、MCP 服务与 `logs/mcp` 运行日志结构。`$ProjectRoot` 指向宿主目录，`$ProjectPython` 指向宿主解释器。
+- **[ok-use](https://github.com/ok-oldking/ok-use)**：用于观察桌面窗口并发送普通键鼠输入。`open_team.py` 必须用已安装 `ok-use` 与 Pillow 的解释器运行（`$OkUsePython`）。游戏进程为高完整性时，需获授权后以匹配权限启动服务。
+- **[ok-use-ok-mcp-orchestration](https://github.com/os233/ok-use-ok-mcp-orchestration)**：用于协调 ok-use 窗口观察与 ok-nte MCP 任务执行，包括实机验收、任务重载、排查 `run` 卡住或领取失败，以及两套工具之间的输入交接。
 - **Python 3.12（`>=3.12,<3.13`）**：离线校验、分类、日志汇总与单元测试均只使用标准库；`open_team.py` 例外，需使用带 `ok-use` 与 Pillow 的解释器。
+
+## 角色机制参考 Wiki
+
+写轴时可查阅以下社区维护的 Wiki，核对角色技能、增益、循环与命座。数值、时长和判定以游戏内说明、实机表现和 `ok-nte` 的实际实现为准。
+
+- [哔哩哔哩 Wiki](https://wiki.biligame.com/yh/)
+- [Fandom](https://neverness-to-everness.fandom.com/)
+- [nte.hq1.pro](https://nte.hq1.pro/)
+- [everness.info](https://everness.info/zh-Hans)
 
 ## 多宿主安装
 

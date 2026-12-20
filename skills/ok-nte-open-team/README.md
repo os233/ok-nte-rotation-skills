@@ -1,8 +1,8 @@
 # ok-nte-open-team
 
-通过 `ok-use` 在当前可控的游戏窗口中打开《异环》/NTE 的大世界编队页，按编号选择预设队伍，并可按需点击启用。只使用可见 UI、截图与普通前台键鼠输入。
+通过 [ok-use](https://github.com/ok-oldking/ok-use) 在当前可控的游戏窗口中打开《异环》/NTE 的大世界编队页，按编号选择预设队伍，并可按需点击启用。只使用可见 UI、截图与普通前台键鼠输入。
 
-完整操作约定、路径与核验要求见 [SKILL.md](SKILL.md)，实现位于 [scripts/open_team.py](scripts/open_team.py)。
+本 Skill 收录于 [ok-nte-rotation-skills](https://github.com/os233/ok-nte-rotation-skills)。完整操作约定、路径与核验要求见 [SKILL.md](SKILL.md)，实现位于 [scripts/open_team.py](scripts/open_team.py)。
 
 ## 三种模式
 

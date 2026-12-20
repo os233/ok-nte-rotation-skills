@@ -1,6 +1,8 @@
 # ok-nte-rotation-benchmark
 
-在 `ok-nte` 轨外之境进行单半场 A/B 测轴与全站双半场验收，并离线汇总 MCP 日志、对比基线。完整的授权、安装、预检、执行与还原流程见 [SKILL.md](SKILL.md)。
+在 [ok-nte](https://github.com/BnanZ0/ok-nte) 轨外之境进行单半场 A/B 测轴与全站双半场验收，并离线汇总 MCP 日志、对比基线。完整的授权、安装、预检、执行与还原流程见 [SKILL.md](SKILL.md)。
+
+实机测轴使用 [ok-use](https://github.com/ok-oldking/ok-use) 观察窗口，通过 [ok-use-ok-mcp-orchestration](https://github.com/os233/ok-use-ok-mcp-orchestration) 协调输入与 MCP 任务。
 
 ## 测轴入口
 
