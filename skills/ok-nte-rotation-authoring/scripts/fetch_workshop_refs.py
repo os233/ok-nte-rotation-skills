@@ -7,6 +7,7 @@ import stat
 import sys
 from http.client import HTTPException
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -140,6 +141,13 @@ def main(argv=None):
         fetch(args)
     except FetchError as exc:
         print(f"Fetch failed: {exc}", file=sys.stderr)
+        return 1
+    except HTTPError as exc:
+        hint = {
+            403: "rate limit or forbidden; set GITHUB_TOKEN or inspect a local mirror/cache",
+            404: "repository, ref, or path not found",
+        }.get(exc.code, "check repository access and retry")
+        print(f"Fetch failed (HTTP {exc.code}): {hint}", file=sys.stderr)
         return 1
     except (OSError, HTTPException, ValueError, KeyError, TypeError, RecursionError) as exc:
         print(f"Fetch failed ({type(exc).__name__}). Check ref, matches, limits and destination.",

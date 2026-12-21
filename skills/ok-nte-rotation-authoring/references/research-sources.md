@@ -15,6 +15,7 @@ python scripts/fetch_workshop_refs.py --query Zero --dest "$env:TEMP/workshop-ze
 
 - 默认 `--repo BnanZ0/ok-nte-char-code --ref main`, 可指定提交 SHA 复现。按 ZIP 或 `team.json` 路径忽略大小写匹配子串, 不检索文件内容。目录以斜线结尾。省略筛选会选中全部候选。
 - 优先使用环境变量 `GITHUB_TOKEN`, 避免 `--token` 出现在命令历史或进程参数中。脚本仅在请求头发送令牌, 拒绝重定向。每次请求超时设置为 15 秒, 文件树上限 8 MiB, 最多 100 个文件、合计 16 MiB。单个 ZIP、清单、源码分别限制为 2 MiB、64 KiB、512 KiB。
+- HTTP 403 可能是限流或权限不足。设置 `GITHUB_TOKEN` 后重试, 或改查本地镜像、缓存或已下载的 ZIP。
 - 只保存原始 ZIP 或目录内的 `team.json` 和其外置槽位声明的同级 Python 文件。文件设为只读, 不解压、不覆盖。退出码 0 成功, 1 无匹配或获取/写入失败, 2 参数错误。写入失败时勿使用残留文件。
 
 **严禁导入、安装或执行未审查的第三方 Python 代码。** 只做静态阅读和以下检查。ZIP 先用 `python scripts/validate_package.py $PackageZip --json` 检查体积与结构, 再用 `python scripts/classify_plan.py $PackageZip --json` 分类。逐个传入 ZIP, 分类器不会递归扫描子目录。散装包直接用校验器检查包目录, 人工按下表审阅源码。下载器会省略未声明文件, 子集通过校验不能证明原目录合规。

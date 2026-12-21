@@ -118,6 +118,38 @@ class Entries(unittest.TestCase):
             setattr(task, name, Mock(return_value=True))
         return task
 
+    @patch.dict(os.environ, OK_NTE_BENCH_EXIT_AFTER_UPPER="0", clear=True)
+    def test_upper_timer_samples(self):
+        from contextlib import nullcontext
+
+        for readings, expected in (
+            (["00:01"], ["00:01"]),
+            (["06:10", "06:07", "05:37", "04:37"], ["06:10", "06:07", "05:37", "04:37"]),
+            (["06:03", "00:01", "05:59"], ["06:03", "05:59"]),
+            (["06:03", "00:01"], ["06:03"]),
+            (["06:03", "06:05", "06:08"], ["06:03", "06:05"]),
+        ):
+            with self.subTest(readings=readings):
+                task = self.upper_task()
+                del task._sample_timer
+                task._last_valid_sec = 100
+                task.skip_sleep_checks = lambda: nullcontext(SimpleNamespace())
+                task.read_station_timer = Mock(side_effect=readings)
+                task.clock.timer.return_value.expired.return_value = True
+
+                def combat(**kwargs):
+                    for _ in readings[1:]:
+                        task._sample_timer()
+
+                task.combat_once.side_effect = combat
+                result = task.run()
+                self.assertEqual(result["hud_first"], expected[0])
+                self.assertEqual(result["hud_last"], expected[-1])
+                self.assertEqual(result["hud_samples_tail"], expected)
+                self.assertEqual(result["hud_sample_count"], len(expected))
+                if readings == ["06:03", "00:01"]:
+                    task.log_info.assert_any_call("HUD_TIMER_OUTLIER=00:01 prev=06:03")
+
     def test_upper_exit_setting(self):
         for value in ("", "01", " 1", "true", "2"):
             with self.subTest(value=value), patch.dict(os.environ, OK_NTE_BENCH_EXIT_AFTER_UPPER=value, clear=True):

@@ -109,6 +109,12 @@ class Task(TracklessRealmTask):
             self.log_info(f"HUD_TIMER_OUT_OF_RANGE={value}")
             return
         if value is not None:
+            minutes, seconds = map(int, value.split(":"))
+            current = minutes * 60 + seconds
+            if self._last_valid_sec is not None and not -60 <= current - self._last_valid_sec <= 2:
+                self.log_info(f"HUD_TIMER_OUTLIER={value} prev={self._tail[-1]}")
+                return
+            self._last_valid_sec = current
             if self._first is None:
                 self._first = value
                 self.log_info(f"HUD_TIMER_FIRST={value}")
@@ -220,6 +226,7 @@ class Task(TracklessRealmTask):
         self._preset_baselines = {}
         self._first = self._poll = None
         self._exit_after_upper = exit_after_upper == "1"
+        self._last_valid_sec = None
         self._sample_count = 0
         self._tail = deque(maxlen=6)
         try:

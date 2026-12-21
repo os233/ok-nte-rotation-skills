@@ -42,6 +42,19 @@ class FetchTests(unittest.TestCase):
         self.assertTrue(self.open.call_args.args[0].full_url.endswith(
             "/BnanZ0/ok-nte-char-code/git/trees/main?recursive=1"))
 
+    def test_http_errors(self):
+        from urllib.error import HTTPError
+
+        for code, hint in (
+            (403, "rate limit or forbidden; set GITHUB_TOKEN or inspect a local mirror/cache"),
+            (404, "repository, ref, or path not found"),
+        ):
+            with self.subTest(code=code), redirect_stderr(io.StringIO()) as err:
+                self.open.side_effect = HTTPError("secret", code, "secret", {}, io.BytesIO(b"secret"))
+                self.assertEqual(refs.main(["--list", "--token", "secret"]), 1)
+                self.assertIn(hint, err.getvalue())
+                self.assertNotIn("secret", err.getvalue() + self.out.getvalue())
+
     def test_filter_and_token(self):
         self.open.return_value = listing("Zero.zip", "Iroi.zip")
         with patch.dict(os.environ, GITHUB_TOKEN="secret"):
