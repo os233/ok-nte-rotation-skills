@@ -1,6 +1,6 @@
 ---
 name: ok-nte-rotation-benchmark
-description: 在 ok-nte 轨外之境进行单半场 A/B 测轴（run_upper_benchmark.py）与全站双半场验收（run_full_station_benchmark.py），采样 HUD 倒计时，汇总 MCP 日志并对比外置轴改动前后的耗时、角色动作和严格路线。也适用于只读复盘已有运行。
+description: 用于测轴、验轴、预检、按运行 ID 续查和多轮复盘。在 ok-nte 轨外之境进行单半场 A/B 测轴（run_upper_benchmark.py）与全站双半场验收（run_full_station_benchmark.py），采样 HUD 倒计时，汇总 MCP 日志并对比外置轴改动前后的耗时、角色动作和严格路线。也适用于只读复盘已有运行。
 ---
 
 # 轨外之境单半场与全站双半场测轴
@@ -67,7 +67,9 @@ Q 技能演出可能暂停 HUD 倒计时，战斗墙钟仍在计时。低 DPS �
 
 ## 4. 执行测轴
 
-每轮只选一个入口。单半场 A/B 迭代用以下命令。
+优先按[测轴和验轴操作](references/workflow.md)使用 `scripts/workflow.py`。`submit` 默认只预检，获授权后加 `--execute` 单次提交，保存 ID 并用 `resume` 续查。新入口包含第 3 步的客户端检查。每轮只选一种提交方式。
+
+以下为兼容旧命令。单半场 A/B 迭代用以下命令。
 
 ```powershell
 & $ProjectPython $McpCli --project $ProjectRoot run-task "$SkillRoot\scripts\run_upper_benchmark.py" --wait --timeout 900
@@ -93,6 +95,8 @@ $run = '替换为本轮ID'
 ```
 
 ## 5. 汇总与前后对比
+
+优先用[离线验收与多轮比较](references/workflow.md)的 `review`。核对 `accepted`、`reasons`、`inspect_ids`，再读耗时和建议。候选与基线须同条件，每个 ID 只计一次。旧版汇总可辅助排查缺字段的历史日志。
 
 妮夏重击、预设 5–6 和单变量回滚案例见[队伍 5 与 6 实测复盘](references/nitsa-benchmark.md)。
 

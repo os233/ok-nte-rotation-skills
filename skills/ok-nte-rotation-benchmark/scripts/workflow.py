@@ -1,0 +1,296 @@
+"""One JSON document per invocation. Never retries a submission or starts a service."""
+
+import argparse
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from statistics import mean, median
+
+from summarize_benchmark import compare, seconds, summarize
+
+
+def run_id(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+        raise ValueError("unconfirmed run ID; inspect MCP records before retrying")
+    return value
+
+
+def mcp(args, *parts):
+    command = [sys.executable, str(args.cli), "--project", str(args.project), *parts]
+    process = subprocess.run(
+        command,
+        cwd=args.project,
+        capture_output=True,
+        check=False,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
+    try:
+        data = json.loads(process.stdout.decode("utf-8-sig"))
+    except ValueError:
+        raise ValueError(f"{parts[0]}: no single JSON response; inspect MCP records") from None
+    if not isinstance(data, dict):
+        raise TypeError("unexpected MCP response")
+    if process.returncode and parts[0] != "wait":
+        raise ValueError(f"{parts[0]} failed or busy; inspect MCP records")
+    return data
+
+
+def idle(args, *extra):
+    result = mcp(args, "assert-idle", "--check-mcp", *extra)
+    if result.get("idle") is not True or result.get("mcp_reachable") is not True:
+        raise ValueError("MCP not confirmed idle")
+    return result["connection"]["pid"]
+
+
+def preflight(args):
+    if args.upper == args.lower or (args.mode == "full" and args.lower is None):
+        raise ValueError("full needs a lower team; upper and lower must differ")
+    if args.mode == "upper":
+        config = args.project / "configs/AutoCombatTask.json"
+        settings = json.loads(config.read_text("utf-8-sig"))
+        if not isinstance(settings, dict) or settings.get("_enabled") is not False:
+            raise ValueError("AutoCombatTask must be disabled before single-half testing")
+    else:
+        db = args.project / "user_data/custom_chars/db.json"
+        presets = json.loads(db.read_text("utf-8-sig"))["team_presets"]
+        if any(team["is_fixed"] for team in presets):
+            raise ValueError("full station requires fixed team disabled")
+    ready = mcp(args, "preflight", "--check-mcp")
+    if ready.get("ready_for_baseline") is not True or ready.get("mcp_reachable") is not True:
+        raise ValueError("MCP preflight failed")
+    pid = idle(args)
+    if not pid or pid != ready["connection"]["pid"]:
+        raise ValueError("MCP instance changed")
+    return {
+        "pid": pid,
+        "mode": args.mode,
+        "station": args.station,
+        "upper_team": args.upper,
+        "lower_team": args.lower,
+    }
+
+
+def submit(args):
+    plan = preflight(args)
+    if not args.execute:
+        return {**plan, "state": "ready", "submitted": False}
+    name = "run_upper_benchmark.py" if args.mode == "upper" else "run_full_station_benchmark.py"
+    source = Path(__file__).with_name(name).read_text("utf8")
+    marker = "EXPECTED_PRESETS = None"
+    if source.count(marker) != 1:
+        raise ValueError("entry has no unique preset guard")
+    expected = (args.station, args.upper, args.lower)
+    source = source.replace(marker, f"EXPECTED_PRESETS = {expected!r}")
+    compile(source, name, "exec")
+    # The host reads the entire file synchronously before returning the run ID.
+    with tempfile.TemporaryDirectory() as tmp:
+        task = Path(tmp) / name
+        task.write_text(source, encoding="utf8")
+        if idle(args) != plan["pid"]:
+            raise ValueError("MCP instance changed before submission")
+        response = mcp(args, "run-task", str(task))
+        rid = run_id(response.get("run_id"))
+    return {**plan, "submitted": True, "run_id": rid, "next": f"resume {rid}"}
+
+
+def reasons(data):
+    issues = []
+    mode = data["mode"]
+    full = mode in ("full", "full_station", "station")
+    if data["status"] not in ("succeeded", "completed", "success"):
+        issues.append("run not successful")
+    if not full and mode != "upper":
+        issues.append("unknown mode")
+    if data["result_status"] != ("station_cleared" if full else "upper_cleared"):
+        issues.append("clearance unconfirmed")
+    if not full and data.get("halves"):
+        issues.append("unexpected station halves")
+    if not full and data["exited_to_platform"] is not True:
+        issues.append("exit unconfirmed")
+    if not data["log_available"] or not data["total_actions"]:
+        issues.append("missing Planner evidence")
+    if data["hud_diagnostics"].get("reanchor"):
+        issues.append("HUD reanchored; inspect timeline")
+    if data["sound"] not in ("listening", "disabled"):
+        issues.append("unknown sound state")
+    for key, maximum in (("station", 12), ("upper_team", 6), ("lower_team", 6)):
+        value = data[key]
+        if key == "lower_team" and not full and value is None:
+            continue
+        if type(value) is not int or not 1 <= value <= maximum:
+            issues.append(f"invalid {key}")
+    if data["upper_team"] == data["lower_team"]:
+        issues.append("identical presets")
+    for key, low, high in (("poll_interval", 0.3, 60), ("combat_timeout", 1, 600)):
+        if type(data[key]) not in (int, float) or not low <= data[key] <= high:
+            issues.append(f"invalid {key}")
+    if not data["hud_seconds"] or data["hud_seconds"] < 0:
+        issues.append("missing HUD duration")
+    for side in ("upper", "lower") if full else ("upper",):
+        half = data.get("halves", {}).get(side, {}) if full else data
+        count = half.get("hud_sample_count")
+        if (
+            type(half.get("elapsed_sec")) not in (int, float)
+            or not math.isfinite(half["elapsed_sec"])
+            or half["elapsed_sec"] <= 0
+        ):
+            issues.append(f"{side} missing elapsed time")
+        if type(half.get("sound_actions")) is not int or half["sound_actions"] < 0:
+            issues.append(f"{side} missing sound count")
+        if (
+            type(count) is not int
+            or count < 2
+            or not half.get("hud_seconds")
+            or (seconds(half.get("hud_first")) or 0) > 600
+        ):
+            issues.append(f"{side} invalid HUD evidence")
+        roster = half.get("loaded_chars")
+        if (
+            not isinstance(roster, (list, tuple))
+            or len(roster) != 4
+            or not all(
+                isinstance(row, (list, tuple))
+                and len(row) == 2
+                and all(isinstance(x, str) and x.strip() for x in row)
+                and row[0] not in ("BaseChar", "Unknown")
+                for row in roster
+            )
+        ):
+            issues.append(f"{side} incomplete roster")
+    if full and len(data.get("halves", {})) == 2:
+        upper, lower = (data["halves"][s] for s in ("upper", "lower"))
+        if (seconds(lower["hud_first"]) or 0) > (seconds(upper["hud_last"]) or 0):
+            issues.append("HUD increased at handoff")
+    return issues
+
+
+def review(root, ids, baseline=None, threshold=2):
+    if len(set(ids + ([baseline] if baseline else []))) != len(ids) + bool(baseline):
+        raise ValueError("duplicate run ID")
+    runs = []
+    failures = {}
+    for rid in ([baseline] if baseline else []) + ids:
+        data = summarize(root / "logs/mcp" / run_id(rid), require_id=True)
+        problems = reasons(data)
+        if runs:
+            problems.extend(compare(runs[0], data)["reasons"])
+        if problems:
+            failures[rid] = sorted(set(problems))
+        runs.append(data)
+    report = {"accepted": not failures, "reasons": failures, "runs": runs}
+    report["inspect_ids"] = [
+        run["run_id"]
+        for run in runs
+        if run["issues"]["ERROR"]["count"]
+        or run["hud_diagnostics"]
+        or run["strict_route"]["failed"]
+        or run["strict_route"]["expired"]
+        or (run["heavy"] and run["heavy"]["started"] != run["heavy"]["ended"])
+    ]
+    if failures:
+        return report
+    samples = runs[1:] if baseline else runs
+    times = [run["hud_seconds"] for run in samples]
+    report["hud"] = {
+        "count": len(times),
+        "minimum": min(times),
+        "maximum": max(times),
+        "mean": round(mean(times), 2),
+        "median": median(times),
+    }
+    if baseline:
+        deltas = [compare(runs[0], run)["delta"] for run in samples]
+        report["delta"] = deltas
+        report["rollback_ids"] = [
+            rid for rid, delta in zip(ids, deltas) if delta["hud_seconds"] >= threshold
+        ]
+        report["threshold_seconds"] = threshold
+        difference = median(times) - runs[0]["hud_seconds"]
+        if report["rollback_ids"]:
+            report["recommendation"] = "rollback"
+        elif report["inspect_ids"]:
+            report["recommendation"] = "inspect"
+        elif len(times) < 2 or abs(difference) <= runs[0]["poll_interval"]:
+            report["recommendation"] = "repeat"
+        else:
+            report["recommendation"] = "candidate" if difference < 0 else "keep_baseline"
+    return report
+
+
+def resume(args):
+    rid = run_id(args.run_id)
+    result = mcp(args, "wait", rid, "--timeout", str(args.timeout))
+    if result.get("run_id") != rid:
+        raise ValueError("wait returned mismatched ID")
+    if result.get("timed_out") or result.get("stalled"):
+        return {"run_id": rid, "state": "unconfirmed", "next": f"resume {rid}"}, 3
+    if result.get("status") not in ("succeeded", "failed", "cancelled"):
+        raise ValueError("unconfirmed wait state")
+    pid = idle(args, "--run-id", rid)
+    if result.get("status") != "succeeded":
+        return {
+            "run_id": rid,
+            "state": result.get("status"),
+            "phase": result.get("phase"),
+            "idle": True,
+            "pid": pid,
+            "accepted": False,
+        }, 4
+    data = review(args.project, [rid])
+    return {**data, "idle": True, "pid": pid, "run_id": rid}, 0 if data["accepted"] else 4
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project", required=True, type=Path)
+    parser.add_argument("--cli", type=Path, help="trusted mcp_cli.py")
+    commands = parser.add_subparsers(dest="command", required=True)
+    plan = commands.add_parser("submit", help="online preflight only unless --execute")
+    plan.add_argument("--mode", choices=("upper", "full"), required=True)
+    plan.add_argument("--station", type=int, choices=range(1, 13), required=True)
+    plan.add_argument("--upper", type=int, choices=range(1, 7), required=True)
+    plan.add_argument("--lower", type=int, choices=range(1, 7))
+    plan.add_argument("--execute", action="store_true")
+    wait = commands.add_parser("resume")
+    wait.add_argument("run_id")
+    wait.add_argument("--timeout", type=int, default=1200)
+    report = commands.add_parser("review")
+    report.add_argument("ids", nargs="+")
+    report.add_argument("--baseline")
+    report.add_argument("--rollback-seconds", type=float, default=2)
+    args = parser.parse_args(argv)
+    args.project = args.project.resolve()
+    if args.command != "review" and not args.cli:
+        parser.error("supply --cli before submit or resume")
+    try:
+        if args.cli:
+            args.cli = args.cli.resolve(strict=True)
+        if args.command == "submit":
+            data, code = submit(args), 0
+        elif args.command == "resume":
+            if args.timeout < 1:
+                raise ValueError("positive timeout required")
+            data, code = resume(args)
+        else:
+            if not math.isfinite(args.rollback_seconds) or args.rollback_seconds <= 0:
+                raise ValueError("positive rollback threshold required")
+            data = review(args.project, args.ids, args.baseline, args.rollback_seconds)
+            code = 0 if data["accepted"] else 4
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        data = {"error": str(exc) if type(exc) is ValueError else type(exc).__name__}
+        if args.command == "resume":
+            data["run_id"] = args.run_id
+        if args.command == "submit" and args.execute:
+            data["next"] = "inspect MCP records; never resubmit on unknown status"
+        code = 2
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

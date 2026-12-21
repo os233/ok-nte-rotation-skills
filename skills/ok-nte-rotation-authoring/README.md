@@ -43,7 +43,7 @@ python scripts/classify_plan.py $ArchiveOrDirectory --json
 ```powershell
 # 在本 Skill 目录执行
 python scripts/validate_package.py $PackageDir
-python scripts/validate_package.py $PackageZip --json
+python scripts/validate_package.py $PackageZip --against $PackageDir --check-hooks --json
 ```
 
 校验内容：
@@ -54,6 +54,8 @@ python scripts/validate_package.py $PackageZip --json
 - 实际文件集合与声明完全一致；外部 `.py` 文件不超过 512 KiB 且能通过语法解析并包含声明的顶层类。
 
 检查器无法确认运行时兼容性或代码安全。交付时需列出宿主版本假设、槽位、动作顺序、失败分支、验证结果与未实测项；实机测轴另按[测轴流程](../ok-nte-rotation-benchmark/SKILL.md)取得授权。
+
+交付前用 `--check-hooks` 检查声明类直接定义的同步实例方法。`describe_role`、`combat_plan`、`combat_policies` 只接收 self，`switch_in_guard` 共三个位置参数。允许继承缺省实现。`--against` 逐字节核对两边清单和源码，换行差异也会失败。静态编译在内存中完成，不执行包内代码。验包通过后记录版本、预设、唯一改动和基线 ID，再进入[测轴与验轴](../ok-nte-rotation-benchmark/SKILL.md)。
 
 ## 模板资源
 

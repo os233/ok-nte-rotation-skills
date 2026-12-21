@@ -15,6 +15,8 @@ from src.tasks.onetime.TracklessRealmTask import (
     TracklessRealmTask,
 )
 
+EXPECTED_PRESETS = None
+
 
 def _setting(key, default, low, high, convert=int):
     name = "OK_NTE_BENCH_" + key
@@ -230,6 +232,13 @@ class Task(TracklessRealmTask):
                 "and different from upper"
             )
 
+        if EXPECTED_PRESETS is not None:
+            if EXPECTED_PRESETS != (station, team, lower_team):
+                raise ValueError("MCP station or team differs from submitted plan")
+            if os.getenv("OK_NTE_BENCH_ALLOW_LEAVE_STATION", "0") != "0":
+                raise ValueError("Guarded submission cannot abandon an existing challenge")
+            if exit_after_upper != "1":
+                raise ValueError("Guarded submission requires automatic exit")
         original = self.config
         self._confirm_dialog_stuck = 0
         self._preset_baselines = {}

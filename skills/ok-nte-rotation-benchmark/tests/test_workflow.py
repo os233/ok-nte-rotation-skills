@@ -1,0 +1,247 @@
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import workflow as wf
+
+
+class Workflow(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.args = SimpleNamespace(
+            project=self.root,
+            mode="upper",
+            station=12,
+            upper=6,
+            lower=None,
+            execute=False,
+            run_id="one",
+            timeout=10,
+        )
+        (self.root / "configs").mkdir()
+        self.auto = self.root / "configs/AutoCombatTask.json"
+        self.auto.write_text('{"_enabled":false}')
+        self.ready = {
+            "mcp_reachable": True,
+            "ready_for_baseline": True,
+            "idle": True,
+            "connection": {"pid": 4},
+        }
+
+    def run_data(self, name="one", **overrides):
+        folder = self.root / "logs/mcp" / name
+        folder.mkdir(parents=True, exist_ok=True)
+        data = {
+            "mode": "upper",
+            "status": "upper_cleared",
+            "station": 12,
+            "upper_team": 6,
+            "exited_to_platform": True,
+            "sound": "listening",
+            "sound_actions": 2,
+            "combat_timeout": 360,
+            "poll_interval": 2,
+            "elapsed_sec": 99,
+            "hud_first": "09:59",
+            "hud_last": "08:59",
+            "hud_sample_count": 30,
+            "loaded_chars": [[x, "rotation"] for x in "ABCD"],
+        }
+        data.update(overrides)
+        record = {"run_id": name, "state": "succeeded", "result": data}
+        (folder / "status.json").write_text(json.dumps(record))
+        (folder / "run.log").write_text(
+            "INFO planner:planner action A -> A_skill, tags ['skill_action']\n"
+            "INFO BENCH6 heavy start casts=2\nINFO Executing dodge\nINFO BENCH6 heavy end\n"
+        )
+        return folder
+
+    def test_single_json_review(self):
+        self.run_data("base", hud_last="08:56")
+        self.run_data()
+        self.run_data("two", hud_last="08:58")
+        with redirect_stdout(io.StringIO()) as out:
+            rc = wf.main(
+                ["--project", str(self.root), "review", "one", "two", "--baseline", "base"]
+            )
+        report = json.loads(out.getvalue())
+        self.assertEqual(rc, 0)
+        self.assertEqual(report["hud"]["median"], 60.5)
+        self.assertEqual(report["recommendation"], "candidate")
+        self.assertEqual(report["runs"][1]["heavy"]["dodges_during_hold"], 1)
+
+    def test_no_selection_with_invalid_evidence(self):
+        self.run_data("base")
+        for change in (
+            {"upper_team": 5},
+            {"sound": "disabled"},
+            {"hud_sample_count": None},
+            {"poll_interval": 3},
+            {"loaded_chars": []},
+            {"exited_to_platform": False},
+            {"hud_first": "63:19"},
+            {"combat_timeout": 300},
+            {"loaded_chars": [[x, "rotation"] for x in "ABDC"]},
+        ):
+            with self.subTest(change=change):
+                self.run_data(**change)
+                report = wf.review(self.root, ["one"], "base")
+                self.assertFalse(report["accepted"])
+                self.assertNotIn("delta", report)
+        with self.assertRaises(ValueError):
+            wf.review(self.root, ["one", "one"])
+
+    def test_unconfirmed_status_identity(self):
+        status = self.run_data() / "status.json"
+        record = json.loads(status.read_text())
+        del record["run_id"]
+        for bad in [record, dict(record, run_id="other"), []]:
+            status.write_text(json.dumps(bad))
+            with self.assertRaisesRegex(ValueError, "run ID"):
+                wf.review(self.root, ["one"])
+
+    def test_terminal_state_and_diagnostics(self):
+        folder = self.run_data()
+        status = folder / "status.json"
+        record = json.loads(status.read_text())
+        record["state"] = "queued"
+        status.write_text(json.dumps(record))
+        self.assertFalse(wf.review(self.root, ["one"])["accepted"])
+        self.run_data()
+        with (folder / "run.log").open("a") as log:
+            log.write("HUD_TIMER_REANCHOR=08:42\n")
+        report = wf.review(self.root, ["one"])
+        self.assertFalse(report["accepted"])
+        self.assertEqual(report["inspect_ids"], ["one"])
+
+    def test_rollback_not_hidden_by_average(self):
+        self.run_data("base")
+        self.run_data("slow", hud_last="08:57")
+        self.run_data("fast", hud_last="09:08")
+        report = wf.review(self.root, ["fast", "slow"], "base")
+        self.assertEqual(report["recommendation"], "rollback")
+        self.assertEqual(report["rollback_ids"], ["slow"])
+
+    def test_full_station(self):
+        half = {
+            "hud_first": "09:59",
+            "hud_last": "09:00",
+            "hud_sample_count": 3,
+            "elapsed_sec": 90,
+            "loaded_chars": [[x, "rotation"] for x in "ABCD"],
+            "sound_actions": 1,
+        }
+        full = {"mode": "full", "status": "station_cleared", "lower_team": 2, "upper": half}
+        self.run_data(**full)
+        self.assertFalse(wf.review(self.root, ["one"])["accepted"])
+        self.run_data(**full, lower=dict(half, hud_first="09:03", hud_last="08:00"))
+        self.assertFalse(wf.review(self.root, ["one"])["accepted"])
+        self.run_data(**full, lower=dict(half, hud_first="08:56", hud_last="08:00"))
+        report = wf.review(self.root, ["one"])
+        self.assertTrue(report["accepted"])
+        self.assertEqual(report["hud"]["mean"], 119)
+
+    def test_preflight_only_and_guards(self):
+        with patch.object(wf, "mcp", return_value=self.ready) as call:
+            self.assertFalse(wf.submit(self.args)["submitted"])
+            self.assertNotIn("run-task", [c.args[1] for c in call.call_args_list])
+        self.args.execute = True
+        with (
+            patch.object(wf, "mcp", side_effect=[self.ready, dict(self.ready, idle=False)]),
+            self.assertRaises(ValueError),
+        ):
+            wf.submit(self.args)
+        self.auto.write_text('{"_enabled":true}')
+        with self.assertRaisesRegex(ValueError, "AutoCombatTask"):
+            wf.submit(self.args)
+        self.args.mode = "full"
+        self.args.lower = 3
+        path = self.root / "user_data/custom_chars/db.json"
+        path.parent.mkdir(parents=True)
+        path.write_text('{"team_presets":[{"is_fixed":true}]}')
+        with self.assertRaisesRegex(ValueError, "fixed team"):
+            wf.submit(self.args)
+
+    def test_lost_submission_response_never_retries(self):
+        sent = []
+
+        def call(args, op, *options):
+            if op != "run-task":
+                return self.ready
+            sent.append(Path(options[0]).read_text("utf8"))
+            return {}
+
+        self.args.execute = True
+        with patch.object(wf, "mcp", side_effect=call), self.assertRaises(ValueError):
+            wf.submit(self.args)
+        self.assertEqual(len(sent), 1)
+        self.assertIn("EXPECTED_PRESETS = (12, 6, None)", sent[0])
+
+    def test_resume_never_submits(self):
+        self.run_data()
+        for result, code in [
+            ({"timed_out": True}, 3),
+            ({"stalled": True}, 3),
+            ({"status": "failed"}, 4),
+            ({"status": "succeeded"}, 0),
+        ]:
+            with patch.object(
+                wf, "mcp", side_effect=[dict(result, run_id="one"), self.ready]
+            ) as call:
+                report, rc = wf.resume(self.args)
+                self.assertEqual(rc, code)
+                self.assertEqual(report["run_id"], "one")
+                self.assertNotIn("run-task", [c.args[1] for c in call.call_args_list])
+                if code == 3:
+                    self.assertNotIn("idle", report)
+        with (
+            patch.object(wf, "mcp", return_value={"run_id": "wrong"}),
+            self.assertRaises(ValueError),
+        ):
+            wf.resume(self.args)
+
+    def test_cli_round_trip(self):
+        self.run_data()
+        cli = self.root / "fake_cli.py"
+        cli.write_text(
+            """import json
+import sys
+from pathlib import Path
+
+operation = sys.argv[3]
+with Path("operations").open("a") as calls:
+    print(operation, file=calls)
+if operation == "run-task":
+    source = Path(sys.argv[4]).read_text("utf8")
+    assert "EXPECTED_PRESETS = (12, 6, None)" in source
+    compile(source, "task", "exec")
+    print(json.dumps({"run_id":"one"}))
+elif operation == "wait":
+    assert sys.argv[4] == "one"
+    print(json.dumps({"run_id":"one","status":"succeeded"}))
+else:
+    assert operation in ("assert-idle", "preflight")
+    print(json.dumps({"connection":{"pid":42},"idle":True,
+                      "ready_for_baseline":True,"mcp_reachable":True}))
+""",
+            encoding="utf8",
+        )
+        options = ["--project", str(self.root), "--cli", str(cli)]
+        submit = ["submit", "--mode", "upper", "--station", "12", "--upper", "6", "--execute"]
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(wf.main(options + submit), 0)
+        job = json.loads(out.getvalue())
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(wf.main(options + ["resume", job["run_id"]]), 0)
+        self.assertTrue(json.loads(out.getvalue())["accepted"])
+        self.assertEqual((self.root / "operations").read_text().splitlines().count("run-task"), 1)

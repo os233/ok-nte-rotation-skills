@@ -4,6 +4,10 @@
 
 实机测轴使用 [ok-use](https://github.com/ok-oldking/ok-use) 观察窗口，通过 [ok-use-ok-mcp-orchestration](https://github.com/os233/ok-use-ok-mcp-orchestration) 协调输入与 MCP 任务。
 
+## 推荐流程
+
+按[操作指南](references/workflow.md)使用 [workflow.py](scripts/workflow.py)。`submit` 默认预检，`--execute` 才提交。保存 ID 后用 `resume` 续查，用 `review` 离线验收与多轮比较。每轮只选新入口或下方旧命令之一。
+
 ## 测轴入口
 
 | 入口 | 脚本 | 用途与结果 |

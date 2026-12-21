@@ -46,8 +46,8 @@ class Entries(unittest.TestCase):
             executor = SimpleNamespace(current_job=job, exclusive_owner=job.owner)
             view = load(path)["_CombatExecutorView"](executor, job)
             self.assertFalse(view.paused)
-            for obj, change in [(job, dict(cancel_requested=True)), (job, dict(ignore_pause=False)),
-                                (executor, dict(current_job=None)), (executor, dict(exclusive_owner="other"))]:
+            for obj, change in [(job, {"cancel_requested": True}), (job, {"ignore_pause": False}),
+                                (executor, {"current_job": None}), (executor, {"exclusive_owner": "other"})]:
                 with patch.dict(vars(obj), change):
                     self.assertTrue(view.paused)
 
@@ -140,7 +140,7 @@ class Entries(unittest.TestCase):
                 task.read_station_timer = Mock(side_effect=readings)
                 task.clock.timer.return_value.expired.return_value = True
 
-                def combat(**kwargs):
+                def combat(task=task, readings=readings, **kwargs):
                     for _ in readings[1:]:
                         task._sample_timer()
 
@@ -158,9 +158,11 @@ class Entries(unittest.TestCase):
 
     def test_upper_exit_setting(self):
         for value in ("", "01", " 1", "true", "2"):
-            with self.subTest(value=value), patch.dict(os.environ, OK_NTE_BENCH_EXIT_AFTER_UPPER=value, clear=True):
-                with self.assertRaisesRegex(ValueError, "OK_NTE_BENCH_EXIT_AFTER_UPPER"):
-                    self.upper_task().run()
+            with (
+                self.subTest(value=value), patch.dict(os.environ, OK_NTE_BENCH_EXIT_AFTER_UPPER=value, clear=True),
+                self.assertRaisesRegex(ValueError, "OK_NTE_BENCH_EXIT_AFTER_UPPER"),
+            ):
+                self.upper_task().run()
 
     @patch.dict(os.environ, clear=True)
     def test_upper_exit_default(self):
@@ -226,9 +228,11 @@ class Entries(unittest.TestCase):
     def test_bad_setting(self):
         for path in ENTRIES:
             task = load(path)["Task"]()
-            with patch.dict(os.environ, {"OK_NTE_BENCH_STATION": "oops"}, clear=True):
-                with self.assertRaisesRegex(ValueError, "OK_NTE_BENCH_STATION.*1, 12"):
-                    task.run()
+            with (
+                patch.dict(os.environ, {"OK_NTE_BENCH_STATION": "oops"}, clear=True),
+                self.assertRaisesRegex(ValueError, "OK_NTE_BENCH_STATION.*1, 12"),
+            ):
+                task.run()
 
     def test_preset_range(self):
         for path in ENTRIES:
@@ -246,3 +250,32 @@ class Entries(unittest.TestCase):
                     os.environ['OK_NTE_BENCH_LOWER_TEAM'] = invalid
                     with self.assertRaisesRegex(ValueError, 'LOWER_TEAM'):
                         task.run()
+
+    def test_expected_presets_before_game_input(self):
+        for path in ENTRIES:
+            task = load(path)["Task"]()
+            task.COMBAT_MAX_TIME = 600
+            task.leave_station_if_inside = Mock()
+            with patch.dict(os.environ, clear=True), patch.dict(
+                task.run.__globals__, EXPECTED_PRESETS=(12, 6, None)
+            ), self.assertRaisesRegex(ValueError, "submitted plan"):
+                task.run()
+            task.leave_station_if_inside.assert_not_called()
+
+    def test_full_sampler_outlier_per_half(self):
+        from contextlib import nullcontext
+
+        module = load(ENTRIES[0])
+        task = module["Task"]()
+        task._halves = {side: module["_Half"]() for side in ("upper", "lower")}
+        task._interval = 2
+        task.clock = Mock()
+        task.clock.timer.return_value.expired.return_value = True
+        task.skip_sleep_checks = lambda: nullcontext(SimpleNamespace())
+        task.log_info = Mock()
+        task.read_station_timer = Mock(side_effect=["09:59", "00:01", "09:55", "08:30", "08:24"])
+        for side in ("upper", "upper", "upper", "lower", "lower"):
+            task._current_half = side
+            task._sample_timer()
+        self.assertEqual(task._halves["upper"].tail, ["09:59", "09:55"])
+        self.assertEqual(task._halves["lower"].result()["hud_seconds"], 6)

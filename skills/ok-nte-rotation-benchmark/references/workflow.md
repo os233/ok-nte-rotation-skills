@@ -1,0 +1,51 @@
+# 测轴和验轴操作
+
+路径和服务环境按 [SKILL.md](../SKILL.md) 设置。`$SkillRoot` 指向含有 `workflow.py` 的测轴技能根目录。只读复盘可直接跳到第三步。每轮在新入口和旧版 `run-task` 中任选一个。旧版加 `--wait` 时可能依次输出提交、等待两份 JSON。
+
+## 1. 预检和单次提交
+
+先记录已验证包、候选包版本和本轮唯一变量。核实授权、窗口、路线图、槽位、装备、实现和声音开关。服务启动前设置站点及预设，示例使用第 12 站、上行队伍 6、下行变量留空。上行单测须关闭常驻自动战斗，全站须关闭固定队伍。
+
+```powershell
+$flow = Join-Path $SkillRoot 'scripts/workflow.py'
+$online = @($flow, '--project', $ProjectRoot, '--cli', $McpCli)
+$plan = @('submit', '--mode', 'upper', '--station', '12', '--upper', '6')
+& $ProjectPython @online @plan
+```
+
+检查 `submitted=false`、`state=ready` 和 PID。预检读取本地配置并核对服务在线、空闲及 PID 一致性，无法看到进程内全部设置。全站将 `$plan` 换为 `@('submit','--mode','full','--station','12','--upper','3','--lower','2')`。单上行补下行阵容时也要传对应的 `--lower`。
+
+确认允许本轮输入后单独执行一次。脚本复查空闲，只提交一次临时任务。任务在游戏操作前核对服务实际站号、两队预设、`ALLOW_LEAVE_STATION=0` 和单上行 `EXIT_AFTER_UPPER=1`。参数不会改写服务环境或启动服务。
+
+```powershell
+$job = & $ProjectPython @online @plan --execute | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$job.submitted -or !$job.run_id) { throw '核查 MCP 记录，禁止重投' }
+$run = $job.run_id
+$run
+```
+
+## 2. 按 ID 续查
+
+```powershell
+& $ProjectPython @online resume $run --timeout 1200
+```
+
+保存 ID。换终端后重建路径变量并填回原 ID。等待预算随战斗上限增加。超时或停滞时任务可能仍在运行，只续查同一 ID。终态后检查空闲，成功时自动验收。未确认空闲前禁止抢焦点、输入或重提。响应丢失时先从 MCP 记录核实 ID 和终态。仅在确认 WGC 准备阶段失败、执行器空闲且授权仍有效时按主流程处理。结束后依照主流程核实画面并还原临时设置。
+
+## 3. 离线验收与多轮比较
+
+```powershell
+$flow = Join-Path $SkillRoot 'scripts/workflow.py'
+& $ProjectPython $flow --project $ProjectRoot review $run
+& $ProjectPython $flow --project $ProjectRoot review $run1 $run2 --baseline $base --rollback-seconds 2
+```
+
+每个 ID 只传一次。读取 `logs/mcp/<ID>`。严格验收检查成功终态、通关、单上行退站、Planner 动作及每半场四个角色、墙钟、声音动作计数、至少两次 HUD 采样。全站检查转场倒计时。跨局还核对站点、模式、预设、角色顺序及模块、声音状态、轮询和超时。包版本、装备和窗口状态仍需人工核对。旧日志缺字段可用 `summarize_benchmark.py` 查看。
+
+`accepted` 表示证据够用且各局可比。失败时按 `reasons` 补证，不计算差值。`hud` 只统计候选局，差值为候选减基线。给出基线时按以下顺序建议操作。
+
+1. 任一局慢至少阈值秒时提示 `rollback`，列出 `rollback_ids`，由人复核并决定是否回退。
+2. `inspect_ids` 标记 ERROR、HUD 异常、路线失败或过期、重击起止计数不一致的局，提示 `inspect`。重新锚定 HUD 会直接阻断验收。
+3. 候选不足两局或中位差不超过轮询间隔时提示 `repeat`。其他情况按中位数给出 `candidate` 或 `keep_baseline`。
+
+退出码 0 表示命令完成，仍要看建议。2 表示参数、文件、服务或状态检查失败。3 表示仍需续查。4 表示运行失败或证据未通过。脚本不自动重投、安装或回滚。

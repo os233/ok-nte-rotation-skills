@@ -1,6 +1,6 @@
 ---
 name: ok-nte-rotation-authoring
-description: Write, review, port, or debug ok-nte combat rotations (轴/出招表/轮转) and external character packages. Use when asked to create a team rotation, add or modify a character's combat_plan, explain how to write 轴, adapt a Workshop community plan, or diagnose a rotation that drops actions or fights the planner. Covers the current no-context planner API, role profiles, action registration, routes, reservations, windows, fixed-axis scripts, classification of downloaded plans, and verification.
+description: 离线验包、校验轴包与 Planner 签名。Write, review, port, or debug ok-nte combat rotations (轴/出招表/轮转) and external character packages. Use when asked to create a team rotation, add or modify a character's combat_plan, explain how to write 轴, adapt a Workshop community plan, or diagnose a rotation that drops actions or fights the planner. Covers the current no-context planner API, role profiles, action registration, routes, reservations, windows, fixed-axis scripts, classification of downloaded plans, and verification.
 ---
 
 # ok-nte 轮转开发
@@ -34,10 +34,12 @@ description: Write, review, port, or debug ok-nte combat rotations (轴/出招�
 
 ```powershell
 python scripts/validate_package.py $PackageDir
-python scripts/validate_package.py $PackageZip --json
+python scripts/validate_package.py $PackageZip --against $PackageDir --check-hooks --json
 ```
 
-两次检查之间只把清单和声明的源码放在 ZIP 根目录。检查器仅验证结构、语法和顶层类，无法确认运行时兼容性或代码安全。交付时列出宿主版本假设、槽位、动作顺序、失败分支、验证结果和未实测项。实机另按[测轴流程](../ok-nte-rotation-benchmark/SKILL.md)取得授权。
+两次检查之间只把清单和声明的源码放在 ZIP 根目录。检查器只做静态检查，无法确认运行时兼容性或代码安全。交付时列出宿主版本假设、槽位、动作顺序、失败分支、验证结果和未实测项。实机另按[测轴流程](../ok-nte-rotation-benchmark/SKILL.md)取得授权。
+
+交付前用 `--check-hooks` 检查声明类直接定义的同步实例方法。`describe_role`、`combat_plan`、`combat_policies` 只接收 self，`switch_in_guard` 共三个位置参数。允许继承缺省实现。`--against` 逐字节核对两边清单和源码，换行差异也会失败。静态编译在内存中完成，不执行包内代码。验包通过后记录版本、预设、唯一改动和基线 ID，再进入[测轴与验轴](../ok-nte-rotation-benchmark/SKILL.md)。
 
 ## 既有包审查与迁移
 

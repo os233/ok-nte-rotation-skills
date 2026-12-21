@@ -8,7 +8,7 @@ import io
 import json
 import tempfile
 import zipfile
-from contextlib import redirect_stdout, redirect_stderr
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 import validate_package as vp
@@ -55,8 +55,25 @@ class Package(unittest.TestCase):
             self.build()
 
     def test_builtin(self):
-        self.meta["slots"] = [dict(kind="builtin", index=0, impl_id="invalid")]
+        self.meta["slots"] = [{"kind": "builtin", "index": 0, "impl_id": "invalid"}]
         with self.assertRaisesRegex(ValueError, "builtin:"):
             self.build(None)
         self.meta["slots"][0]["impl_id"] = "builtin:example"
         self.build(None)
+
+    def test_compile_without_import_or_cache(self):
+        with self.assertRaises(SyntaxError):
+            self.build("return\nclass ExampleRotation: pass")
+        self.build("raise RuntimeError\nclass ExampleRotation: pass")
+        self.assertFalse((self.path.parent / "__pycache__").exists())
+
+    def test_hooks_opt_in(self):
+        self.build("class ExampleRotation:\n    def combat_plan(self, context): pass")
+        with self.assertRaisesRegex(ValueError, "combat_plan"):
+            vp.validate_package(self.path, check_hooks=True)
+
+    def test_archive_parity(self):
+        self.build()
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(vp.main([str(self.path), "--against", str(ROOT / "assets")]), 1)
+            self.assertEqual(vp.main([str(self.path), "--against", str(self.path)]), 0)

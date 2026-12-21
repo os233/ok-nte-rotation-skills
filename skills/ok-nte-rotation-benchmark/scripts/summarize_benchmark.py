@@ -4,14 +4,14 @@ import argparse
 import ast
 import json
 import re
-from contextlib import nullcontext
 from collections import Counter, defaultdict
+from contextlib import nullcontext
 from pathlib import Path
 
 ACTION = re.compile(r"planner action (.+?) -> (.+?), tags \[(.*?)\]")
 ROUTE = re.compile(r"strict route (?:deadline )?(locked|fulfilled|expired|failed|target dead)\b")
 LEVEL = re.compile(r"^.*?\b(ERROR|WARNING)\b[\s:\]-]*(.*)")
-HUD = re.compile(r"\bhud_(?:timer_)?(first|last)=(\d{1,2}:\d{2})", re.I)
+HUD = re.compile(r"\bhud_(?:timer_)?(first|last)=(\d{1,2}:\d{2})", re.IGNORECASE)
 ELAPSED = re.compile(r"\belapsed(?:_sec)?=(\d+(?:\.\d+)?)")
 CATEGORIES = ("arc", "skill", "ultimate", "field_time", "other", "total")
 HALF = re.compile(
@@ -39,10 +39,10 @@ def seconds(value):
 
 
 def hud_duration(first, last, sample_count=None):
-    if sample_count is not None and sample_count < 2:
+    if sample_count is not None and (type(sample_count) is not int or sample_count < 2):
         return None
     start, end = seconds(first), seconds(last)
-    return start - end if start is not None and end is not None and start >= end else None
+    return start - end if start is not None and end is not None and 600 >= start >= end else None
 
 
 def parse_half_value(key, raw):
@@ -81,13 +81,18 @@ def redact(message):
     return re.sub(r"\b(?:sk-|gh[pousr]_|github_pat_|eyJ)[\w.-]+", "<REDACTED>", message)
 
 
-def summarize(directory, include_excerpts=False):
+def summarize(directory, include_excerpts=False, *, require_id=False):
     status = json.loads((directory / "status.json").read_text(encoding="utf-8-sig"))
+    if not isinstance(status, dict) or (require_id and status.get("run_id") != directory.name):
+        raise ValueError("invalid status or mismatched run ID")
     result = parse_result(status.get("result"))
     actions = defaultdict(lambda: dict.fromkeys(CATEGORIES, 0))
     routes = dict.fromkeys(("locked", "fulfilled", "expired", "failed"), 0)
     counts = Counter()
     excerpts = {"ERROR": [], "WARNING": []}
+    diagnostics = Counter()
+    heavy = {"started": 0, "ended": 0, "dodges_during_hold": 0}
+    holding = False
     loaded = None
     sound = None
     sound_actions = None
@@ -97,6 +102,16 @@ def summarize(directory, include_excerpts=False):
     categories = defaultdict(Counter)
     with (path.open(encoding="utf-8-sig", errors="replace") if available else nullcontext(())) as stream:
         for line in stream:
+            if event := re.search(r"HUD_TIMER_(OUTLIER|OUT_OF_RANGE|REANCHOR)=", line):
+                diagnostics[event[1].lower()] += 1
+            if "BENCH6 heavy start" in line:
+                heavy["started"] += 1
+                holding = True
+            elif "BENCH6 heavy end" in line:
+                heavy["ended"] += 1
+                holding = False
+            elif holding and "Executing dodge" in line:
+                heavy["dodges_during_hold"] += 1
             if route := ROUTE.search(line):
                 event = route[1]
                 routes["failed" if event == "target dead" else event] += 1
@@ -125,9 +140,10 @@ def summarize(directory, include_excerpts=False):
                 loaded = parse_half_value("loaded_chars", match[1].strip())
             for key, value in HUD.findall(line):
                 result.setdefault("hud_" + key.lower(), value)
-            if "REACHED_LOWER_HALF=" in line or "elapsed_sec=" in line:
-                if elapsed := ELAPSED.search(line):
-                    result.setdefault("elapsed_sec", float(elapsed[1]))
+            if ("REACHED_LOWER_HALF=" in line or "elapsed_sec=" in line) and (
+                elapsed := ELAPSED.search(line)
+            ):
+                result.setdefault("elapsed_sec", float(elapsed[1]))
             if action := ACTION.search(line):
                 char, _, tags = action.groups()
                 kind = next(
@@ -176,6 +192,7 @@ def summarize(directory, include_excerpts=False):
     return {
         "run_id": status.get("run_id", directory.name),
         "status": status.get("state", status.get("status")),
+        "phase": status.get("phase"),
         "result_status": result.get("status"),
         "hud_first": first,
         "hud_last": last,
@@ -183,6 +200,13 @@ def summarize(directory, include_excerpts=False):
         "hud_sample_count": samples,
         "mode": mode,
         "station": result.get("station"),
+        "upper_team": result.get("upper_team"),
+        "lower_team": result.get("lower_team"),
+        "poll_interval": result.get("poll_interval"),
+        "combat_timeout": result.get("combat_timeout"),
+        "exited_to_platform": result.get("exited_to_platform"),
+        "hud_diagnostics": dict(diagnostics),
+        "heavy": heavy if heavy["started"] or heavy["ended"] else None,
         "station_incomplete": incomplete,
         "log_available": available,
         "elapsed_sec": elapsed_sec,
@@ -248,9 +272,24 @@ def _delta(base, cand, *, precision=2):
 def compare(baseline, candidate):
     reasons = [key for key in ("mode", "station", "status", "result_status")
                if baseline.get(key) is None or baseline.get(key) != candidate.get(key)]
+    for key in ("upper_team", "lower_team", "poll_interval", "combat_timeout", "sound"):
+        if baseline.get(key) != candidate.get(key):
+            reasons.append(key)
+    def roster(run, side):
+        part = run.get("halves", {}).get(side, run if side == "upper" else {})
+        value = part.get("loaded_chars")
+        return json.dumps(value, sort_keys=True)
+
+    for side in ("upper", "lower"):
+        if roster(baseline, side) != roster(candidate, side):
+            reasons.append(f"{side} loaded_chars")
     for run in (baseline, candidate):
-        if str(run.get("status")).lower() in ("failed", "cancelled", "canceled", "running", "error"):
+        if str(run.get("status")).lower() not in ("succeeded", "completed", "success"):
             reasons.append("unsuccessful run")
+        if run.get("mode") not in ("upper", "full", "full_station", "station"):
+            reasons.append("unknown mode")
+        elif (run["mode"] == "upper") != (run.get("result_status") == "upper_cleared"):
+            reasons.append("mode/result mismatch")
         if run.get("station_incomplete"):
             reasons.append("station incomplete")
         if run.get("hud_seconds") is None or (run.get("hud_sample_count") in (0, 1)):

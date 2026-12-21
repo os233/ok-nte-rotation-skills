@@ -94,6 +94,8 @@ python "$SkillsRoot/ok-nte-rotation-authoring/scripts/classify_plan.py" $Archive
 
 `validate_package.py` 用于严格工坊归档校验；`classify_plan.py` 用于对已有 ZIP/目录做静态分类和风险标记。两者都不导入或执行包内代码。
 
+交付前可在 ZIP 校验命令追加 `--against $PackageDir --check-hooks`，核对源码一致性和 Planner 签名。
+
 ### 3. 实机测轴
 
 环境变量由 **MCP 服务进程** 读取，须在启动服务前设置在其环境中；只修改已连接 CLI 所在终端不会生效。默认值为：`OK_NTE_BENCH_STATION=12`；`OK_NTE_BENCH_UPPER_TEAM=1`（单半场）/`3`（全站）；`OK_NTE_BENCH_LOWER_TEAM` 单半场留空、全站为 `2`；`OK_NTE_BENCH_COMBAT_TIMEOUT=360`（每半场）；`OK_NTE_BENCH_POLL_INTERVAL=2.0`；`OK_NTE_BENCH_ALLOW_LEAVE_STATION=0`。
@@ -123,6 +125,8 @@ $env:OK_NTE_BENCH_EXIT_AFTER_UPPER = '1'
 Q 技能演出可能暂停 HUD 倒计时，战斗墙钟仍在计时。低 DPS 或频繁开 Q 的队伍可将单半场 `OK_NTE_BENCH_COMBAT_TIMEOUT` 设为 360–600 秒。CLI 推荐 `--timeout 900`，为启动、准备和转场留足余量。
 
 A/B 每轮只改一个变量，路由超时与爆发手法分版本验证。后台窗口用 `mouse_down(key="right")` 长按闪避时，mock 只能验证调用顺序和释放。高伤手法能否稳定触发，须在相同窗口状态下实机复测，对比 HUD 耗时。
+
+推荐使用[预检、单次提交、按 ID 续查和离线验收](skills/ok-nte-rotation-benchmark/references/workflow.md)。使用 `workflow.py` 提交后跳过下面的旧版提交命令。
 
 每轮只选一个入口。单半场默认 `OK_NTE_BENCH_EXIT_AFTER_UPPER=1`，上行清站并严格确认进入下行线后自动退回站台。设为 `0` 则停在下行线。开跑前仍由 `OK_NTE_BENCH_ALLOW_LEAVE_STATION=0` 保护已有挑战。全站连打上下行，清站后应返回 `station_cleared`。全站 CLI `--timeout` 至少覆盖 `COMBAT_TIMEOUT * 2 + 120` 秒并另留启动余量，推荐 `1200`：
 

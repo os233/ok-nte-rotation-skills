@@ -14,6 +14,8 @@ from src.tasks.onetime.TracklessRealmTask import (
     TracklessRealmTask,
 )
 
+EXPECTED_PRESETS = None
+
 
 class _Half:
     def __init__(self):
@@ -24,6 +26,7 @@ class _Half:
         self.actions = 0
         self.loaded = []
         self.poll = None
+        self.outlier = None
 
     def result(self):
         last = self.tail[-1] if self.tail else None
@@ -127,8 +130,22 @@ class Task(TracklessRealmTask):
         with self.skip_sleep_checks() as skip:
             skip.check_combat = True
             value = self.read_station_timer()
-        if value is None or value > "10:00" or value[-2:] > "59":
+        if value is None:
             return
+        if value > "10:00" or value[-2:] > "59":
+            self.log_info(f"HUD_TIMER_OUT_OF_RANGE={value}")
+            return
+        if half.tail:
+            prev = half.tail[-1]
+            current = int(value[:2]) * 60 + int(value[3:])
+            last = int(prev[:2]) * 60 + int(prev[3:])
+            if not -60 <= current - last <= 2:
+                if half.outlier is None or not -60 <= current - half.outlier <= 2:
+                    half.outlier = current
+                    self.log_info(f"HUD_TIMER_OUTLIER={value} prev={prev}")
+                    return
+                self.log_info(f"HUD_TIMER_REANCHOR={value} prev={prev}")
+        half.outlier = None
         half.sample_count += 1
         if half.first is None:
             half.first = value
@@ -218,6 +235,11 @@ class Task(TracklessRealmTask):
                 "and different from upper"
             )
 
+        if EXPECTED_PRESETS is not None:
+            if EXPECTED_PRESETS != (station, team, lower_team):
+                raise ValueError("MCP station or team differs from submitted plan")
+            if os.getenv("OK_NTE_BENCH_ALLOW_LEAVE_STATION", "0") != "0":
+                raise ValueError("Guarded submission cannot abandon an existing challenge")
         original = self.config
         temporary = {
             "_timeout": timeout,

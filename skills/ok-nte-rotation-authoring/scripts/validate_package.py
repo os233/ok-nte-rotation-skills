@@ -72,12 +72,18 @@ def required(obj, field, limit=None):
     return value.strip()
 
 
-def validate_package(path):
-    path = Path(path)
-    files = read_directory(path) if path.is_dir() else read_zip(path)
+def _members(path):
+    return read_directory(path) if path.is_dir() else read_zip(path)
+
+
+def validate_package(path, *, check_hooks=False):
+    return _validate_files(_members(Path(path)), check_hooks)
+
+
+def _validate_files(files, check_hooks):
     if "team.json" not in files:
         raise ValueError("missing team.json")
-    meta = json.loads(files.pop("team.json").decode("utf8"))
+    meta = json.loads(files["team.json"].decode("utf8"))
     if not isinstance(meta, dict) or type(meta.get("format_version")) is not int or meta["format_version"] != 1:
         raise ValueError("expected format_version 1")
     required(meta, "author", 64)
@@ -118,12 +124,31 @@ def validate_package(path):
             sources[name] = cls
         else:
             raise ValueError("expected builtin or external")
-    if files.keys() != sources.keys():
-        raise ValueError(f"missing or unexpected files: {sorted(files.keys() ^ sources.keys())}")
+    expected_files = sources.keys() | {"team.json"}
+    if files.keys() != expected_files:
+        raise ValueError(f"missing or unexpected files: {sorted(files.keys() ^ expected_files)}")
     for name, cls in sources.items():
-        tree = ast.parse(files[name].decode("utf8"), filename=name)
+        source = files[name].decode("utf8")
+        tree = ast.parse(source, filename=name)
+        compile(tree, name, "exec")
         if not any(isinstance(n, ast.ClassDef) and n.name == cls for n in tree.body):
             raise ValueError(f"{name} missing top-level class {cls}")
+        if check_hooks:
+            target = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == cls)
+            for node in target.body:
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                expected = {"describe_role": 1, "combat_plan": 1, "combat_policies": 1,
+                            "switch_in_guard": 3}.get(node.name)
+                if expected is None:
+                    continue
+                args = node.args
+                if (isinstance(node, ast.AsyncFunctionDef)
+                        or len(args.posonlyargs + args.args) != expected
+                        or args.vararg or args.kwarg or args.kwonlyargs
+                        or any(isinstance(d, ast.Name) and d.id in ("staticmethod", "classmethod")
+                               for d in node.decorator_list)):
+                    raise ValueError(f"{name}:{node.lineno} invalid Planner hook {node.name}")
     return meta
 
 
@@ -131,9 +156,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--check-hooks", action="store_true", help="Check public Planner signatures")
+    parser.add_argument("--against", type=Path, help="Require identical manifest and source bytes")
     args = parser.parse_args(argv)
     try:
-        meta = validate_package(args.path)
+        files = _members(args.path)
+        meta = _validate_files(files, args.check_hooks)
+        if args.against and files != _members(args.against):
+            raise ValueError("package contents differ")
         result = {"ok": True, "version": meta["version"]}
     except INPUT_ERRORS as exc:
         result = {"ok": False, "error": str(exc)}
