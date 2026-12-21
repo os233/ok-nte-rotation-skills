@@ -12,7 +12,7 @@
 
 ## 写轴参考
 
-查角色技能、增益、循环与命座时，可参考社区 Wiki（[哔哩哔哩 Wiki](https://wiki.biligame.com/yh/)、[Fandom](https://neverness-to-everness.fandom.com/)、[nte.hq1.pro](https://nte.hq1.pro/)、[everness.info](https://everness.info/zh-Hans)）。数值、时长和判定需对照游戏内说明、实机表现与上游 [ok-nte](https://github.com/BnanZ0/ok-nte) 的实际实现核实。工坊社区角色与出招表代码见 [ok-nte-char-code](https://github.com/BnanZ0/ok-nte-char-code)。
+先按 [research-sources.md](references/research-sources.md) 查工坊、四站 Wiki 和图文/视频教程。用 [fetch_workshop_refs.py](scripts/fetch_workshop_refs.py) 在线列出或下载只读参考文件（Python 3.12 标准库）。在本 Skill 目录执行 `python scripts/fetch_workshop_refs.py --list --query Zero`, 确认范围后将 `--list` 换为 `--dest "$env:TEMP/workshop-zero"`。只做静态审阅, 严禁导入或执行未审查代码。
 
 ## classify_plan.py 与 validate_package.py
 
@@ -77,4 +77,4 @@ python scripts/validate_package.py $PackageZip --json
 python -m unittest discover -s skills/ok-nte-rotation-authoring/tests -v
 ```
 
-单测覆盖分类器与归档校验器，不导入真实工坊包，也不连接宿主。
+单测覆盖分类器、归档校验器和下载器。下载器使用 mock, 不访问外网、不导入工坊包、不连接宿主。

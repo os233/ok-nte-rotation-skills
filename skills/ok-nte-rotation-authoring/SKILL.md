@@ -5,9 +5,30 @@ description: Write, review, port, or debug ok-nte combat rotations (轴/出招�
 
 # ok-nte 轮转开发
 
-## 外置包编写（默认）
+## 第 0 步：写轴前调研
 
-查角色技能、增益、循环与命座时，可参考社区 Wiki（[哔哩哔哩 Wiki](https://wiki.biligame.com/yh/)、[Fandom](https://neverness-to-everness.fandom.com/)、[nte.hq1.pro](https://nte.hq1.pro/)、[everness.info](https://everness.info/zh-Hans)）。数值、时长和判定需对照游戏内说明、实机表现与上游 [ok-nte](https://github.com/BnanZ0/ok-nte) 的实际实现核实。工坊社区角色与出招表代码见 [ok-nte-char-code](https://github.com/BnanZ0/ok-nte-char-code)。
+按[调研清单](references/research-sources.md)先查工坊和本地参考包, 再核对四站 Wiki、社区图文与视频。未审查代码严禁导入或执行。外部结论标为 `UNVERIFIED`, 写前核对宿主输入语义, 写后经授权单变量 A/B 实测。
+
+## 选择轴类型
+
+| 需求 | 首选实现 |
+| --- | --- |
+| 普通 Q/E 角色 | `describe_role()` 配合 `register_skill` / `register_ultimate` |
+| 带站场输出 | `plan.entry` 编排爆发, `RoleProfile.max_field_time` 控制普攻兜底预算 |
+| 协作角色 | `request_route` 排序、`reserve_actions` 留技能、`open_window` 标记窗口 |
+| 固定轴 | 前三种无法保证顺序时才考虑 `perform()` 自控, 先读[固定轴风险](references/legacy-and-fixed-axis.md) |
+
+有宿主源码时按复杂度阅读 `src/char/` 中的 Zero → Iroi → Shinku → Nitsa → Akane → Blackbird → Hotori → Baicang。
+
+## 编写规则
+
+- 以目标版本 BaseChar 和 `src.combat.planner` 公开导出为准。勿照抄 `combat-planner-dx-audit` 中已废弃的 `combat_intents(context)`、`ActionIntent`。
+- `describe_role()`、`combat_plan()`、`combat_policies()` 无额外参数。`switch_in_guard(self, from_char, has_intro)` 保留参数。`combat_plan()` 内只声明动作和 entry, 不发送输入或一次性请求。
+- 动作显式返回 `bool`, 组合动作逐步判断失败。用 `self.clock.timer(timeout=...)` 和 `expired()` 计时, 用 `self.sleep()` 等待。
+- 路线与保留交接爆发时, 接收方只读 `can_execute` 应覆盖有效爆发窗口。仅看图标会因切入首帧技能未亮而跳过 `plan.entry`。执行前再确认技能就绪, 窗口过期走失败分支。
+- Python 源码、字符串和注释用 ASCII 逗号与分号。注释只写行为契约, 背景与实测数据放设计说明。
+
+## 外置包编写（默认）
 
 无需完整宿主源码或 Git 提交。以 Skill 目录为工作目录，将 [清单](assets/team.json) 与 [角色模板](assets/rotation_template.py) 复制到空包目录，按游戏顺序填写槽位、类名、作者和版本。先按[学习路线](references/learning-map.md)实现单角色，再按 [API 速查](references/api_reference.md) 与[合轴清单](references/synergy-checklist.md)设计全队。
 

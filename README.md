@@ -29,7 +29,9 @@ git clone https://github.com/os233/ok-nte-rotation-skills.git
 
 ## 角色机制参考 Wiki
 
-写轴时可查阅以下社区维护的 Wiki，核对角色技能、增益、循环与命座。数值、时长和判定以游戏内说明、实机表现和 `ok-nte` 的实际实现为准。
+按[写轴前调研清单](skills/ok-nte-rotation-authoring/references/research-sources.md)先查工坊, 再逐站核对机制并检索社区图文和视频。外部结论一律标为 `UNVERIFIED`, 核对宿主输入语义后用单变量实机 A/B 验证。
+
+用 [fetch_workshop_refs.py](skills/ok-nte-rotation-authoring/scripts/fetch_workshop_refs.py) 在线查询或下载只读参考包（Python 3.12 标准库）。在仓库根目录运行 `python skills/ok-nte-rotation-authoring/scripts/fetch_workshop_refs.py --list --query Zero`。离线 mock 测试运行 `python -m unittest discover -s skills/ok-nte-rotation-authoring/tests -p test_fetch_workshop_refs.py -v`。
 
 - [哔哩哔哩 Wiki](https://wiki.biligame.com/yh/)
 - [Fandom](https://neverness-to-everness.fandom.com/)

@@ -1,0 +1,57 @@
+# 写轴前调研
+
+只检索公开可见内容。遇到登录墙、验证码或反爬校验立即停止访问该来源, 不绕过限制。记录缺项、版本冲突和无法访问的页面。Wiki 和社区教程中的数值、时长、键位及连招结论一律标为 `UNVERIFIED`, 多篇一致也不能直接作为默认值。
+
+## 1. 先找同角色和同配队的工坊轴
+
+先查 [ok-nte-char-code](https://github.com/BnanZ0/ok-nte-char-code), 再按宿主配置检查已安装的工坊目录和下载缓存（若存在）。用角色中英文名、队友组合和包名交叉搜索, 对照清单的槽位与版本。路径无命中时去掉筛选再查。
+
+在本 Skill 目录运行 [fetch_workshop_refs.py](../scripts/fetch_workshop_refs.py)。先列出, 再将匹配项下载到宿主、自动加载目录和 Python 搜索路径之外的新目录。以下示例假设临时目录下的目标尚不存在。
+
+```powershell
+python scripts/fetch_workshop_refs.py --list --query Zero
+python scripts/fetch_workshop_refs.py --query Zero --dest "$env:TEMP/workshop-zero"
+```
+
+- 默认 `--repo BnanZ0/ok-nte-char-code --ref main`, 可指定提交 SHA 复现。按 ZIP 或 `team.json` 路径忽略大小写匹配子串, 不检索文件内容。目录以斜线结尾。省略筛选会选中全部候选。
+- 优先使用环境变量 `GITHUB_TOKEN`, 避免 `--token` 出现在命令历史或进程参数中。脚本仅在请求头发送令牌, 拒绝重定向。每次请求超时设置为 15 秒, 文件树上限 8 MiB, 最多 100 个文件、合计 16 MiB。单个 ZIP、清单、源码分别限制为 2 MiB、64 KiB、512 KiB。
+- 只保存原始 ZIP 或目录内的 `team.json` 和其外置槽位声明的同级 Python 文件。文件设为只读, 不解压、不覆盖。退出码 0 成功, 1 无匹配或获取/写入失败, 2 参数错误。写入失败时勿使用残留文件。
+
+**严禁导入、安装或执行未审查的第三方 Python 代码。** 只做静态阅读和以下检查。ZIP 先用 `python scripts/validate_package.py $PackageZip --json` 检查体积与结构, 再用 `python scripts/classify_plan.py $PackageZip --json` 分类。逐个传入 ZIP, 分类器不会递归扫描子目录。散装包直接用校验器检查包目录, 人工按下表审阅源码。下载器会省略未声明文件, 子集通过校验不能证明原目录合规。
+
+| 标记 | 如何取舍 |
+| --- | --- |
+| `new_api` | 核对实际签名、顶层副作用、文件和网络访问后借鉴动作拆分 |
+| `legacy_api` | 提取行为意图, 按[迁移对照](legacy-and-fixed-axis.md)用无参接口重写 |
+| `internal_access` | 记录版本依赖, 用公开接口替代私有读写 |
+| `fixed_axis` | 仅提取顺序和失败条件, 优先改用路线和窗口 |
+
+逐项检查全部标记, 它们可同时出现。解析失败或缺少源码时保留疑点。静态通过不代表安全或运行时兼容。
+
+## 2. 四站机制必查
+
+逐站核对 [哔哩哔哩 Wiki](https://wiki.biligame.com/yh/)、[Fandom](https://neverness-to-everness.fandom.com/)、[nte.hq1.pro](https://nte.hq1.pro/) 和 [everness.info](https://everness.info/zh-Hans)。每个角色按版本、技能等级和命座记录以下项目。
+
+- 技能 CD、冷却起算点、能量消耗及回能条件。
+- 增益持续时长、刷新或叠加方式、洞察/领域/反应等触发条件。
+- 切入与切出效果、离场后是否保留、改变循环的命座质变点。
+
+## 3. 图文和视频取样
+
+在 TapTap、小黑盒（HeyBox）、哔哩哔哩（B站）、抖音、NGA 逐平台替换下列检索词, 追加版本、命座或队友名缩小范围。
+
+- `异环 <角色名> 输出手法`
+- `异环 <主C> <辅助> 配队 轴 图文攻略`
+- `异环 <角色名> 循环 连招 取消后摇`
+
+按图文段落或视频时间戳拆出动作顺序, 分开记录点按/长按及松开时机、普攻重置帧、闪避取消信号和爆发窗口交接顺序。剪辑、倍速或不可见按键导致的未知时长留空。将每个候选变量单独写入 `docs/` 或设计说明的假设表。
+
+| 来源、版本、定位 | 阵容与前提 | 候选变量 | 宿主输入核对 | A/B 与判据 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| 链接、日期、时间戳 | 主C、辅助、命座、增益已触发 | 闪避取消时机 | 绑定键、按下/释放、焦点模式 | A 原时机 / B 命中后取消, 比较漏段和 HUD 耗时 | UNVERIFIED |
+
+## 4. 写前对照, 写后实测
+
+写轴前对照游戏说明和目标 [ok-nte](https://github.com/BnanZ0/ok-nte) 的键位配置、输入实现、按下/释放配对与前后台语义。例如后台发送 `WM_RBUTTONDOWN` 并延迟释放未必等价于前台闪避长按。无法确认时保留假设, 不照搬键位或时长。
+
+写完且审查通过后, 获授权再用 [ok-nte-rotation-benchmark](../../ok-nte-rotation-benchmark/SKILL.md) 做单变量 A/B 实机验证。固定站点、队伍、装备、窗口焦点和声音设置, 仅改一个参数。记录两组 run_id、HUD 耗时、动作命中、路线交接与失败样本。只对实测条件另记结论, 未测或证据不足继续标 `UNVERIFIED`。
