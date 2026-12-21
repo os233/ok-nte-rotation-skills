@@ -102,6 +102,7 @@ $env:OK_NTE_BENCH_LOWER_TEAM = ''
 $env:OK_NTE_BENCH_COMBAT_TIMEOUT = '360'
 $env:OK_NTE_BENCH_POLL_INTERVAL = '2.0'
 $env:OK_NTE_BENCH_ALLOW_LEAVE_STATION = '0'
+$env:OK_NTE_BENCH_EXIT_AFTER_UPPER = '1'
 
 # 在宿主根目录启动（仅当尚无匹配的已连接服务时）
 & $ProjectPython -m ok mcp --config src.config:config --port 0
@@ -118,7 +119,9 @@ $env:OK_NTE_BENCH_ALLOW_LEAVE_STATION = '0'
 
 Q 技能演出可能暂停 HUD 倒计时，战斗墙钟仍在计时。低 DPS 或频繁开 Q 的队伍可将单半场 `OK_NTE_BENCH_COMBAT_TIMEOUT` 设为 360–600 秒。CLI 推荐 `--timeout 900`，为启动、准备和转场留足余量。
 
-每轮只选一个入口。单半场用于上行轴迭代，确认转入下行即停；全站连打上下行，清站后应返回 `station_cleared`。全站 CLI `--timeout` 至少覆盖 `COMBAT_TIMEOUT * 2 + 120` 秒并另留启动余量，推荐 `1200`：
+A/B 每轮只改一个变量，路由超时与爆发手法分版本验证。后台窗口用 `mouse_down(key="right")` 长按闪避时，mock 只能验证调用顺序和释放。高伤手法能否稳定触发，须在相同窗口状态下实机复测，对比 HUD 耗时。
+
+每轮只选一个入口。单半场默认 `OK_NTE_BENCH_EXIT_AFTER_UPPER=1`，上行清站并严格确认进入下行线后自动退回站台。设为 `0` 则停在下行线。开跑前仍由 `OK_NTE_BENCH_ALLOW_LEAVE_STATION=0` 保护已有挑战。全站连打上下行，清站后应返回 `station_cleared`。全站 CLI `--timeout` 至少覆盖 `COMBAT_TIMEOUT * 2 + 120` 秒并另留启动余量，推荐 `1200`：
 
 ```powershell
 & $ProjectPython $McpCli --project $ProjectRoot run-task "$SkillRoot\scripts\run_upper_benchmark.py" --wait --timeout 900
@@ -159,7 +162,7 @@ python -m unittest discover -s skills/ok-nte-rotation-benchmark/tests -v
 
 - **可见 UI 与普通键鼠**：仅在用户授权的可控窗口上操作，只使用可见界面、截图、OCR 与普通前台键鼠输入；不读取或修改游戏内存，不绕过挑战规则。战斗、副本或其他菜单中先停止并报告。
 - **独占输入与串行交接**：MCP 任务排队、运行、停止中或状态未知时，禁止 ok-use 输入和抢焦点；等终态确认并执行 `assert-idle --check-mcp --run-id $run` 成功后，再进行截图或键鼠操作。ok-use 与 MCP 之间保持串行交接，避免双方争抢输入。
-- **默认不退出挑战**：测轴脚本发现角色已在站内行线时默认停止。退出可能丢失进度，只有用户明确授权该次退出后，才能在 MCP 服务启动前设置 `OK_NTE_BENCH_ALLOW_LEAVE_STATION=1`，完成后恢复为 `0`。
+- **保留已有挑战**。测轴脚本开跑前发现角色已在站内行线时默认停止。退出可能丢失进度，只有用户明确授权该次退出后，才能在 MCP 服务启动前设置 `OK_NTE_BENCH_ALLOW_LEAVE_STATION=1`，完成后恢复为 `0`。
 - **日志摘录默认脱敏**：`summarize_benchmark.py` 默认只输出告警类别与数量；`--include-excerpts` 仅做基础脱敏（用户目录、令牌、Bearer 等），分享前仍需人工复查。不要输出令牌、账号、本机路径或原始截图。
 - **`assets/` 保持干净**：模板目录只放清单和声明的源码，不要混入 `__pycache__`、`.pyc` 或其他额外文件，否则工坊归档校验会因实际文件集合与声明不一致而失败。
 - **外部 Python 代码执行风险**：工坊外置包在宿主加载或导入时会执行其中的 Python 代码。校验器与分类器只做静态结构、语法和顶层类检查，无法确认运行时兼容性或代码安全；陌生源码只做静态阅读，重点检查模块顶层副作用、文件与网络操作。

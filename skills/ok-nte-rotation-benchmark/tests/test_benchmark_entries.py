@@ -14,6 +14,7 @@ ENTRIES = sorted((ROOT / "scripts").glob("run_*benchmark.py"))
 
 
 class Host:
+    executor = SimpleNamespace(paused=False, current_job=None)
     leave_station_if_inside = Mock()
 
 
@@ -97,6 +98,81 @@ class Entries(unittest.TestCase):
         self.assertIs(task.config, original)
         self.assertEqual(task.STATION_MAX_SECONDS, 600)
         self.assertNotIn("_halves", vars(task))
+
+    def upper_task(self, lower="下行线"):
+        task = load(ROOT / "scripts" / "run_upper_benchmark.py")["Task"]()
+        task.COMBAT_MAX_TIME, task.HALF_SWITCH_WAIT = 600, 10
+        task.config = {}
+        task.CONF_ROUTE, task.CONF_UPPER_TEAM = "route", "upper"
+        task._lower_handoff = False
+        task.sound_action_seq = 0
+        task.chars = [SimpleNamespace(char_id="known")]
+        task.clock = Mock()
+        task.clock.now.side_effect = [0, 12]
+        task.read_station_line = Mock(side_effect=[None, "上行线", "上行线", lower])
+        task.wait_until = lambda predicate, **kwargs: predicate()
+        task.run_station = Mock(side_effect=lambda *args, **kwargs: task.fight_station())
+        for name in ("_reset_combat_state", "_ensure_sound_ready", "start_rounds",
+                     "is_route_panel_open", "select_route", "in_combat", "_sample_timer",
+                     "combat_once", "log_info", "log_error"):
+            setattr(task, name, Mock(return_value=True))
+        return task
+
+    def test_upper_exit_setting(self):
+        for value in ("", "01", " 1", "true", "2"):
+            with self.subTest(value=value), patch.dict(os.environ, OK_NTE_BENCH_EXIT_AFTER_UPPER=value, clear=True):
+                with self.assertRaisesRegex(ValueError, "OK_NTE_BENCH_EXIT_AFTER_UPPER"):
+                    self.upper_task().run()
+
+    @patch.dict(os.environ, clear=True)
+    def test_upper_exit_default(self):
+        task = self.upper_task()
+
+        def leave(current):
+            current.read_station_line.assert_called_with(strict=True)
+            current.log_info.assert_called_with("REACHED_LOWER_HALF=True elapsed_sec=12")
+            current._esc_quit_station()
+
+        with (
+            patch.object(Host, "leave_station_if_inside", side_effect=leave) as exit_station,
+            patch.object(Host, "_esc_quit_station", return_value=True, create=True),
+        ):
+            result = task.run()
+        exit_station.assert_called_once_with(task)
+        task.log_info.assert_any_call("EXITED_TO_PLATFORM=True")
+        self.assertIs(result["exited_to_platform"], True)
+
+    @patch.dict(os.environ, OK_NTE_BENCH_EXIT_AFTER_UPPER="0", clear=True)
+    def test_upper_exit_disabled(self):
+        with patch.object(Host, "leave_station_if_inside") as leave:
+            self.assertIs(self.upper_task().run()["exited_to_platform"], False)
+            leave.assert_not_called()
+
+    @patch.dict(os.environ, OK_NTE_BENCH_ALLOW_LEAVE_STATION="0", clear=True)
+    def test_upper_start_guard(self):
+        task = self.upper_task()
+        task.read_station_line = Mock(return_value="下行线")
+        with patch.object(Host, "leave_station_if_inside") as leave:
+            with self.assertRaisesRegex(RuntimeError, "ALLOW_LEAVE_STATION=1"):
+                task.run()
+            leave.assert_not_called()
+            task.run_station.assert_not_called()
+
+    @patch.dict(os.environ, clear=True)
+    def test_upper_unconfirmed(self):
+        with patch.object(Host, "leave_station_if_inside") as leave:
+            with self.assertRaisesRegex(RuntimeError, "clearance unconfirmed"):
+                self.upper_task(lower=None).run()
+            leave.assert_not_called()
+
+    @patch.dict(os.environ, clear=True)
+    def test_upper_exit_failure(self):
+        for error in (None, RuntimeError("exit failed")):
+            task = self.upper_task()
+            with patch.object(Host, "leave_station_if_inside", side_effect=error):
+                with self.assertRaisesRegex(RuntimeError, "exit failed|exit unconfirmed"):
+                    task.run()
+                task.log_error.assert_called_once()
 
     def test_upper_default_timeout(self):
         task = load(ROOT / "scripts" / "run_upper_benchmark.py")["Task"]()

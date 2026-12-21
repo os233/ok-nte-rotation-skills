@@ -8,7 +8,7 @@
 
 | 入口 | 脚本 | 用途与结果 |
 | --- | --- | --- |
-| 单半场 | [scripts/run_upper_benchmark.py](scripts/run_upper_benchmark.py) | 只打上行线，适合迭代上行轴；确认转入下行线即停止并交还控制，成功返回 `upper_cleared` |
+| 单半场 | [scripts/run_upper_benchmark.py](scripts/run_upper_benchmark.py) | 只打上行线，适合迭代上行轴；严格确认转入下行线后默认退回站台，成功返回 `upper_cleared` |
 | 全站双半场 | [scripts/run_full_station_benchmark.py](scripts/run_full_station_benchmark.py) | 连打上下行，验收全站通关；清站返回 `station_cleared`，日志包含转场时的 `BENCH_UPPER_*` 与清站时的 `BENCH_LOWER_*` |
 
 **单半场测轴前必须确认 GUI 常驻触发器 `AutoCombatTask` 已关闭。** 若原先启用，先临时关闭，验收结束且脱离战斗后再恢复。否则 MCP 独占任务退出后，触发器可能接管未结束的上行或下行战斗。
@@ -32,10 +32,11 @@ Q 技能演出可能暂停 HUD 倒计时，战斗墙钟仍在计时。低 DPS �
 | --- | --- | --- |
 | `OK_NTE_BENCH_STATION` | `12` | 限时环线站号 `1–12` |
 | `OK_NTE_BENCH_UPPER_TEAM` | `1` / `3` | 轨外游戏预设 `1–4` |
-| `OK_NTE_BENCH_LOWER_TEAM` | 留空 / `2` | 非空或全站时取 `1–4`，且必须与 `OK_NTE_BENCH_UPPER_TEAM` 不同；单半场若上行预设调走下行全部角色导致下行空队，可设置它以补齐下行阵容，脚本仍会在进入下行线时立即停止 |
+| `OK_NTE_BENCH_LOWER_TEAM` | 留空 / `2` | 非空或全站时取 `1–4`，且必须与 `OK_NTE_BENCH_UPPER_TEAM` 不同；单半场若上行预设调走下行全部角色导致下行空队，可设置它以补齐下行阵容，不打下行 |
 | `OK_NTE_BENCH_COMBAT_TIMEOUT` | `360` / `360` | 每半场战斗墙钟 `1–600` 整秒，不含准备与转场等待 |
 | `OK_NTE_BENCH_POLL_INTERVAL` | `2.0` | HUD 采样间隔 `0.3–60` 秒 |
-| `OK_NTE_BENCH_ALLOW_LEAVE_STATION` | `0` | 仅允许 `0` 或 `1`；默认发现角色已在站内行线时停止。退出可能丢失进度，只有用户明确授权该次退出后才能在服务启动前设为 `1`，完成后恢复 `0` |
+| `OK_NTE_BENCH_ALLOW_LEAVE_STATION` | `0` | 仅允许 `0` 或 `1`；开跑前若已在站内，默认停止。退出可能丢失进度，只有用户明确授权该次退出后才能在服务启动前设为 `1`，完成后恢复 `0` |
+| `OK_NTE_BENCH_EXIT_AFTER_UPPER` | `1` / 不适用 | 单半场严格确认进入下行线后，`1` 自动退回站台，`0` 停在下行线。返回的 `exited_to_platform` 表示是否已退回 |
 
 双队全站须关闭固定队伍（`is_fixed: false`），并在角色中心逐角色绑定各自外置 `impl_id`，防止下行线被固定队覆盖实现。环境变量、预设与实现核对细节见 [SKILL.md](SKILL.md)。
 
@@ -54,6 +55,8 @@ Q 技能演出可能暂停 HUD 倒计时，战斗墙钟仍在计时。低 DPS �
 - `--baseline`：传入基线运行 ID 或目录，按“本轮减基线”输出 HUD 耗时、脚本墙钟、声音动作数与动作计数等差值；全站且两轮都有完整双半场数据时，另列出分半场差值。通关状态、模式、站点、HUD 采样或日志不满足比较资格时不计算差值，并列出原因。
 - `--json`：输出机器可读 JSON。
 - `--include-excerpts`：额外输出每类最多 3 条 `ERROR`/`WARNING` 摘录，仅做基础脱敏，分享前需人工复查；默认只汇总告警类别与数量。
+
+A/B 每轮只改一个变量，路由超时与爆发手法分版本验证。后台窗口用 `mouse_down(key="right")` 长按闪避时，mock 只能验证调用顺序和释放。高伤手法能否稳定触发，须在相同窗口状态下实机复测，对比 HUD 耗时。
 
 指标定义、采样误差与 A/B 条件说明见 [references/metrics.md](references/metrics.md)。
 

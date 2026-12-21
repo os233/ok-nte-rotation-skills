@@ -5,7 +5,7 @@ description: 在 ok-nte 轨外之境进行单半场 A/B 测轴（run_upper_bench
 
 # 轨外之境单半场与全站双半场测轴
 
-用 `run_upper_benchmark.py` 迭代上行轴，确认转入下行即停。用 `run_full_station_benchmark.py` 连打上下行，验收全站通关。
+用 `run_upper_benchmark.py` 迭代上行轴，严格确认转入下行后默认退回站台。用 `run_full_station_benchmark.py` 连打上下行，验收全站通关。
 
 只读复盘按第 1 步设置路径后直接到第 5 步。安装、改队、提权和游戏输入须在用户授权范围内，仅通过可见 UI、截图、OCR 和普通键鼠交互。不要输出令牌、账号、本机路径或原始截图。
 
@@ -41,13 +41,14 @@ description: 在 ok-nte 轨外之境进行单半场 A/B 测轴（run_upper_bench
 | OK_NTE_BENCH_LOWER_TEAM | 留空 / 2 | 游戏预设 1–4，且与 OK_NTE_BENCH_UPPER_TEAM 不同 |
 | OK_NTE_BENCH_COMBAT_TIMEOUT | 360 / 360 | 每半场战斗墙钟 1–600 整秒，不含准备与转场等待 |
 | OK_NTE_BENCH_POLL_INTERVAL | 2.0 | HUD 采样间隔 0.3–60 秒 |
-| OK_NTE_BENCH_ALLOW_LEAVE_STATION | 0 | 仅允许 0 或 1 |
+| OK_NTE_BENCH_ALLOW_LEAVE_STATION | 0 | 仅允许 0 或 1，开跑前检查已有挑战 |
+| OK_NTE_BENCH_EXIT_AFTER_UPPER | 1 / 不适用 | 单半场确认进入下行线后，1 自动退回站台，0 停在下行线 |
 
-发现站内行线默认停止。退出可能丢失进度，只有用户明确授权该次退出后才能在服务启动前设置 `OK_NTE_BENCH_ALLOW_LEAVE_STATION=1`，完成后恢复。全站 CLI `--timeout` 至少覆盖 `COMBAT_TIMEOUT * 2 + 120` 秒，另留启动余量，调高战斗预算也要调高 CLI 上限。
+开跑前发现站内行线默认停止。退出可能丢失进度，只有用户明确授权该次退出后才能在服务启动前设置 `OK_NTE_BENCH_ALLOW_LEAVE_STATION=1`，完成后恢复。全站 CLI `--timeout` 至少覆盖 `COMBAT_TIMEOUT * 2 + 120` 秒，另留启动余量，调高战斗预算也要调高 CLI 上限。
 
 **单半场测轴前必须确认 GUI 常驻触发器 `AutoCombatTask` 已关闭。** 若原先启用，先临时关闭，验收结束且脱离战斗后再恢复。否则 MCP 独占任务退出后，触发器可能接管未结束的上行或下行战斗。
 
-单半场测轴时，若上行预设会调走下行阵容的全部角色，导致下行空队，可设置 `OK_NTE_BENCH_LOWER_TEAM` 补齐下行阵容，脚本仍在进入下行线时立即停止，不进行下行战斗。
+单半场测轴时，若上行预设会调走下行阵容的全部角色，导致下行空队，可设置 `OK_NTE_BENCH_LOWER_TEAM` 补齐下行阵容，脚本不进行下行战斗。
 
 Q 技能演出可能暂停 HUD 倒计时，战斗墙钟仍在计时。低 DPS 或频繁开 Q 的队伍可将单半场 `OK_NTE_BENCH_COMBAT_TIMEOUT` 设为 360–600 秒。CLI 推荐 `--timeout 900`，为启动、准备和转场留足余量。全站推荐 CLI 使用 `--timeout 1200`，为准备和转场留出时间。
 
@@ -84,7 +85,7 @@ Q 技能演出可能暂停 HUD 倒计时，战斗墙钟仍在计时。低 DPS �
 
 命令行 MCP 可能未启动 GUI 使用的声音服务。脚本尊重全局声音开关，开启时通过项目启动事件初始化运行时并等待监听线程，失败会在进站前停止。声音测轴须同时确认 `BENCH_SOUND=listening` 和 `BENCH_SOUND_ACTIONS > 0`，后者是实际执行的声音动作数，不能证明触发极限闪避。复跑应保持声音设置和窗口状态一致。
 
-保存提交返回的 run_id。排队、运行、停止中或状态未知时禁止 ok-use 输入和抢焦点。超时不会停止任务，先用 `wait` 查询同一 ID，禁止重投。单半场脚本仅调用一次战斗，监测到下行即交还控制，未确认转场会失败。确认终态后再执行下面的空闲检查，成功后才用 ok-use 截图核对行线。
+保存提交返回的 run_id。排队、运行、停止中或状态未知时禁止 ok-use 输入和抢焦点。超时不会停止任务，先用 `wait` 查询同一 ID，禁止重投。单半场脚本仅调用一次战斗，未确认转场会失败。仅在 `REACHED_LOWER_HALF=True` 后尝试自动退出，成功记录 `EXITED_TO_PLATFORM=True`，退出未确认则报错。关闭自动退出时返回 `exited_to_platform: false`。确认终态后再执行下面的空闲检查，成功后才用 ok-use 截图核对站台或行线。
 
 ```powershell
 $run = '替换为本轮ID'
@@ -92,6 +93,10 @@ $run = '替换为本轮ID'
 ```
 
 ## 5. 汇总与前后对比
+
+A/B 每轮只改一个变量，路由超时与爆发手法分版本验证。后台窗口用 `mouse_down(key="right")` 长按闪避时，mock 只能验证调用顺序和释放。高伤手法能否稳定触发，须在相同窗口状态下实机复测，对比 HUD 耗时。
+
+本轮同时调整两项后，路由过期从 2 次降至 0 次，兑现从 0 次升至 2 次，但 HUD 耗时从 228 秒增至 290 秒。两项改动对耗时的影响仍需分开验证。
 
 将 `$run` 和 `$base` 分别设为本轮与基线的运行 ID。全站运行时，`summarize_benchmark.py` 自动输出 `upper` / `lower` 分半场统计。两轮都有完整双半场数据时，`--baseline` 还会分别列出 HUD 耗时、脚本墙钟和声音动作数的差值（本轮减基线）。
 

@@ -172,6 +172,22 @@ class Task(TracklessRealmTask):
         self._elapsed = round(self.clock.now() - start, 2)
         self.log_info(f"REACHED_LOWER_HALF=True elapsed_sec={self._elapsed}")
 
+        if self._exit_after_upper:
+            self._station_quit_ok = False
+            try:
+                TracklessRealmTask.leave_station_if_inside(self)
+                if not self._station_quit_ok:
+                    raise RuntimeError("Station exit unconfirmed after upper clearance")
+            except Exception as exc:
+                self.log_error("EXITED_TO_PLATFORM=False", exc)
+                raise
+            self.log_info("EXITED_TO_PLATFORM=True")
+
+    def _esc_quit_station(self):
+        # The host's leave_station_if_inside only warns on failure and returns None.
+        self._station_quit_ok = super()._esc_quit_station()
+        return self._station_quit_ok
+
     def leave_station_if_inside(self):
         # The host can also call this hook during navigation recovery.
         if os.getenv("OK_NTE_BENCH_ALLOW_LEAVE_STATION", "0") == "1":
@@ -186,6 +202,9 @@ class Task(TracklessRealmTask):
     def run(self):
         if os.getenv("OK_NTE_BENCH_ALLOW_LEAVE_STATION", "0") not in ("0", "1"):
             raise ValueError("OK_NTE_BENCH_ALLOW_LEAVE_STATION must be 0 or 1")
+        exit_after_upper = os.getenv("OK_NTE_BENCH_EXIT_AFTER_UPPER", "1")
+        if exit_after_upper not in ("0", "1"):
+            raise ValueError("OK_NTE_BENCH_EXIT_AFTER_UPPER must be 0 or 1")
         station = _setting("STATION", 12, 1, ROUTE_STATION_COUNT[ROUTE_SPECIAL])
         team = _setting("UPPER_TEAM", 1, 1, 4)
         lower_team = None
@@ -200,6 +219,7 @@ class Task(TracklessRealmTask):
         self._confirm_dialog_stuck = 0
         self._preset_baselines = {}
         self._first = self._poll = None
+        self._exit_after_upper = exit_after_upper == "1"
         self._sample_count = 0
         self._tail = deque(maxlen=6)
         try:
@@ -227,6 +247,7 @@ class Task(TracklessRealmTask):
             self.run_station(ROUTE_SPECIAL, station, first=True)
             return {
                 "status": "upper_cleared",
+                "exited_to_platform": self._exit_after_upper and self._station_quit_ok,
                 "mode": "upper",
                 "station": station,
                 "upper_team": team,
