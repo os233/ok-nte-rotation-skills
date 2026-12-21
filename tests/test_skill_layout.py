@@ -13,7 +13,8 @@ from validate_package import validate_package
 
 class Layout(unittest.TestCase):
     def test_frontmatter(self):
-        for name in ("ok-nte-open-team", "ok-nte-rotation-authoring", "ok-nte-rotation-benchmark"):
+        for name in ("ok-nte-open-team", "ok-nte-inspect-loadout",
+                     "ok-nte-rotation-authoring", "ok-nte-rotation-benchmark"):
             text = (SKILLS / name / "SKILL.md").read_text("utf8")
             header = re.match(r"\A---\n(.+?)\n---\n", text, re.S)
             self.assertIsNotNone(header)

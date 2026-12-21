@@ -1,8 +1,8 @@
 # ok-nte-rotation-skills
 
-面向 `ok-nte` 外置写轴与轨外之境任务验轴的配套 Skill 集合。单仓库包含 3 个独立的 Skill，既可单独安装，也可配合形成“写轴 → 校验 → 实机测轴 → 日志复盘”的流程。
+面向 `ok-nte` 外置写轴与轨外之境任务验轴的配套 Skill 集合。单仓库包含 4 个独立的 Skill，既可单独安装，也可配合形成“写轴 → 校验 → 实机测轴 → 日志复盘”的流程。
 
-本仓库 [ok-nte-rotation-skills](https://github.com/os233/ok-nte-rotation-skills) 提供三个 Skill，工坊社区角色与出招表代码见 [ok-nte-char-code](https://github.com/BnanZ0/ok-nte-char-code)。
+本仓库 [ok-nte-rotation-skills](https://github.com/os233/ok-nte-rotation-skills) 提供四个 Skill，工坊社区角色与出招表代码见 [ok-nte-char-code](https://github.com/BnanZ0/ok-nte-char-code)。
 
 ```powershell
 git clone https://github.com/os233/ok-nte-rotation-skills.git
@@ -13,6 +13,7 @@ git clone https://github.com/os233/ok-nte-rotation-skills.git
 | Skill 目录 | 用途 | 关键脚本与资源 | 运行依赖 |
 | --- | --- | --- | --- |
 | [`skills/ok-nte-open-team`](skills/ok-nte-open-team/SKILL.md) | 通过可见 UI 打开大世界编队、按编号选择预设队伍，并可选启用 | [scripts/open_team.py](skills/ok-nte-open-team/scripts/open_team.py) | 已安装 ok-use 与 Pillow 的解释器、受控游戏窗口（1920x1080、16:9、简中） |
+| [`skills/ok-nte-inspect-loadout`](skills/ok-nte-inspect-loadout/SKILL.md) | 写轴前采集当前队伍配装截图，读图核对弧盘、空幕 Buff、R 冷却与觉醒 | [scripts/inspect_loadout.py](skills/ok-nte-inspect-loadout/scripts/inspect_loadout.py) | 装有 ok-use 的解释器、可控简中窗口（1920×1080） |
 | [`skills/ok-nte-rotation-authoring`](skills/ok-nte-rotation-authoring/SKILL.md) | 编写外置角色轮转包、审查与迁移既有包、指引 `ok-nte` 源码贡献 | [scripts/validate_package.py](skills/ok-nte-rotation-authoring/scripts/validate_package.py)、[scripts/classify_plan.py](skills/ok-nte-rotation-authoring/scripts/classify_plan.py)、[assets/team.json](skills/ok-nte-rotation-authoring/assets/team.json)、[assets/rotation_template.py](skills/ok-nte-rotation-authoring/assets/rotation_template.py)、`references/` | 离线校验与分类仅需 Python 3.12 标准库；实机验证另需 `ok-nte` 与测轴 Skill |
 | [`skills/ok-nte-rotation-benchmark`](skills/ok-nte-rotation-benchmark/SKILL.md) | 轨外之境单半场 A/B 测轴、全站双半场验收、MCP 日志汇总与基线对比 | [scripts/run_upper_benchmark.py](skills/ok-nte-rotation-benchmark/scripts/run_upper_benchmark.py)、[scripts/run_full_station_benchmark.py](skills/ok-nte-rotation-benchmark/scripts/run_full_station_benchmark.py)、[scripts/summarize_benchmark.py](skills/ok-nte-rotation-benchmark/scripts/summarize_benchmark.py)、[references/metrics.md](skills/ok-nte-rotation-benchmark/references/metrics.md) | 实机测轴需 `ok-nte`、`ok-use`、`ok-use-ok-mcp-orchestration`；离线汇总仅需 Python 3.12 标准库 |
 
@@ -25,7 +26,7 @@ git clone https://github.com/os233/ok-nte-rotation-skills.git
 - **[ok-nte](https://github.com/BnanZ0/ok-nte)**：支持**无参 Planner API** 的当前宿主版本。当前兼容基线为 `describe_role()`、`combat_plan()`、`combat_policies()`、`switch_in_guard(from_char, has_intro)` 以及 `plan.register`、路线、保留、窗口等公开接口（见 [`references/api_reference.md`](skills/ok-nte-rotation-authoring/references/api_reference.md)）；不声明最低版本，宿主升级后请按目标版本的公开接口与工坊加载规则重新核对。测轴脚本还依赖宿主的 `TracklessRealmTask`、`SoundCombatContext`、MCP 服务与 `logs/mcp` 运行日志结构。`$ProjectRoot` 指向宿主目录，`$ProjectPython` 指向宿主解释器。
 - **[ok-use](https://github.com/ok-oldking/ok-use)**：用于观察桌面窗口并发送普通键鼠输入。`open_team.py` 必须用已安装 `ok-use` 与 Pillow 的解释器运行（`$OkUsePython`）。游戏进程为高完整性时，需获授权后以匹配权限启动服务。
 - **[ok-use-ok-mcp-orchestration](https://github.com/os233/ok-use-ok-mcp-orchestration)**：用于协调 ok-use 窗口观察与 ok-nte MCP 任务执行，包括实机验收、任务重载、排查 `run` 卡住或领取失败，以及两套工具之间的输入交接。
-- **Python 3.12（`>=3.12,<3.13`）**：离线校验、分类、日志汇总与单元测试均只使用标准库；`open_team.py` 例外，需使用带 `ok-use` 与 Pillow 的解释器。
+- **Python 3.12（`>=3.12,<3.13`）**：离线校验、分类、日志汇总与单元测试均只使用标准库；`inspect_loadout.py` 采集时需要 ok-use，`open_team.py` 需要 ok-use 与 Pillow。
 
 ## 角色机制参考 Wiki
 
@@ -40,14 +41,14 @@ git clone https://github.com/os233/ok-nte-rotation-skills.git
 
 ## 多宿主安装
 
-将 `skills/` 下的三个目录原样复制到宿主对应的 skills 目录，保留文件夹名称：
+将 `skills/` 下的四个目录原样复制到宿主对应的 skills 目录，保留文件夹名称：
 
 - `.agents/skills/`
 - `~/.codex/skills/`
 - `~/.codebuddy/skills/`
 - `~/.claude/skills/`
 
-三个目录为 `ok-nte-open-team`、`ok-nte-rotation-authoring`、`ok-nte-rotation-benchmark`。每个 Skill 目录自带 `SKILL.md` 和 `scripts/`，并按需提供 `references/` 等资源，可独立加载。避免在多个位置同时保留同名旧副本，以免宿主重复加载或命中过期版本；更新时整体替换对应目录。
+四个目录为 `ok-nte-open-team`、`ok-nte-inspect-loadout`、`ok-nte-rotation-authoring`、`ok-nte-rotation-benchmark`。每个 Skill 目录自带 `SKILL.md` 和 `scripts/`，并按需提供 `references/` 等资源，可独立加载。避免在多个位置同时保留同名旧副本，以免宿主重复加载或命中过期版本；更新时整体替换对应目录。
 
 ## 端到端使用示例
 
@@ -149,11 +150,12 @@ $base = '<基线运行 ID>'
 
 ## 离线单元测试
 
-在仓库根目录执行以下 4 条命令：
+在仓库根目录执行以下 5 条命令：
 
 ```powershell
 python -m unittest discover -s tests -v
 python -m unittest discover -s skills/ok-nte-open-team/tests -v
+python -m unittest discover -s skills/ok-nte-inspect-loadout/tests -v
 python -m unittest discover -s skills/ok-nte-rotation-authoring/tests -v
 python -m unittest discover -s skills/ok-nte-rotation-benchmark/tests -v
 ```
