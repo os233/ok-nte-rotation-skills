@@ -128,6 +128,8 @@ class Entries(unittest.TestCase):
             (["06:03", "00:01", "05:59"], ["06:03", "05:59"]),
             (["06:03", "00:01"], ["06:03"]),
             (["06:03", "06:05", "06:08"], ["06:03", "06:05"]),
+            (["08:36", "08:24", "08:32", "08:30", "08:28"], ["08:36", "08:24", "08:30", "08:28"]),
+            (["06:03", "00:01", "05:59", "00:00"], ["06:03", "05:59"]),
         ):
             with self.subTest(readings=readings):
                 task = self.upper_task()
@@ -149,6 +151,9 @@ class Entries(unittest.TestCase):
                 self.assertEqual(result["hud_sample_count"], len(expected))
                 if readings == ["06:03", "00:01"]:
                     task.log_info.assert_any_call("HUD_TIMER_OUTLIER=00:01 prev=06:03")
+                if readings[0] == "08:36":
+                    task.log_info.assert_any_call("HUD_TIMER_OUTLIER=08:32 prev=08:24")
+                    task.log_info.assert_any_call("HUD_TIMER_REANCHOR=08:30 prev=08:24")
 
     def test_upper_exit_setting(self):
         for value in ("", "01", " 1", "true", "2"):

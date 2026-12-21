@@ -7,7 +7,7 @@ description: Write, review, port, or debug ok-nte combat rotations (轴/出招�
 
 ## 第 0 步：写轴前调研
 
-按[调研清单](references/research-sources.md)先查工坊和本地参考包, 再核对四站 Wiki、社区图文与视频。未审查代码严禁导入或执行。外部结论标为 `UNVERIFIED`, 写前核对宿主输入语义, 写后经授权单变量 A/B 实测。
+按[调研清单](references/research-sources.md)先查工坊和本地参考包, 再核对四站 Wiki、社区图文与视频。按实际穿戴核查空幕、驱动块套装和弧盘被动与主动技（R）的触发条件及增益窗口。未审查代码严禁导入或执行。外部结论标为 `UNVERIFIED`, 写前核对宿主输入语义, 写后经授权单变量 A/B 实测。
 
 ## 选择轴类型
 
