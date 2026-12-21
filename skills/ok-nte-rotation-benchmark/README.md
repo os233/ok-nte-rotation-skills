@@ -58,6 +58,8 @@ Q 技能演出可能暂停 HUD 倒计时，战斗墙钟仍在计时。低 DPS �
 
 A/B 每轮只改一个变量，路由超时与爆发手法分版本验证。后台窗口用 `mouse_down(key="right")` 长按闪避时，mock 只能验证调用顺序和释放。高伤手法能否稳定触发，须在相同窗口状态下实机复测，对比 HUD 耗时。
 
+[妮夏队伍 5 与 6 的实测记录](references/nitsa-benchmark.md)包含两队独立基线、候选复跑和回滚依据。
+
 指标定义、采样误差与 A/B 条件说明见 [references/metrics.md](references/metrics.md)。
 
 ## 概念提示

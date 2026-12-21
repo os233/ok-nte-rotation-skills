@@ -6,6 +6,7 @@
 
 ### 新增
 
+- 增补[妮夏队伍 5、6 的测轴复盘](skills/ok-nte-rotation-benchmark/references/nitsa-benchmark.md)与[重击、连段和交接核验](skills/ok-nte-rotation-authoring/references/synergy-checklist.md)。
 - 新增 [ok-nte-inspect-loadout](skills/ok-nte-inspect-loadout/SKILL.md)，写轴前可采集当前队伍配装截图，核对弧盘、空幕 Buff 与觉醒。
 - 写轴前按实际配装核查空幕、驱动块套装和弧盘效果，合轴时检查触发顺序与爆发窗口。
 
