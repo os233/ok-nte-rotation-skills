@@ -7,6 +7,8 @@ from src.events import communicate
 from src.sound_trigger.SoundCombatContext import SoundCombatContext
 from src.tasks.NTEOneTimeTask import NTEOneTimeTask
 from src.tasks.onetime.TracklessRealmTask import (
+    PRESET_MAX_TEAM,
+    PRESET_MIN_TEAM,
     ROUTE_SPECIAL,
     ROUTE_STATION_COUNT,
     RoundAbort,
@@ -216,14 +218,17 @@ class Task(TracklessRealmTask):
         if exit_after_upper not in ("0", "1"):
             raise ValueError("OK_NTE_BENCH_EXIT_AFTER_UPPER must be 0 or 1")
         station = _setting("STATION", 12, 1, ROUTE_STATION_COUNT[ROUTE_SPECIAL])
-        team = _setting("UPPER_TEAM", 1, 1, 4)
+        team = _setting("UPPER_TEAM", 1, PRESET_MIN_TEAM, PRESET_MAX_TEAM)
         lower_team = None
         if os.getenv("OK_NTE_BENCH_LOWER_TEAM", "").strip():
-            lower_team = _setting("LOWER_TEAM", 2, 1, 4)
+            lower_team = _setting("LOWER_TEAM", 2, PRESET_MIN_TEAM, PRESET_MAX_TEAM)
         self._timeout = _setting("COMBAT_TIMEOUT", 360, 1, self.COMBAT_MAX_TIME)
         self._interval = _setting("POLL_INTERVAL", 2.0, 0.3, 60, float)
         if lower_team == team:
-            raise ValueError("OK_NTE_BENCH_LOWER_TEAM must be 1-4 and different from upper")
+            raise ValueError(
+                f"OK_NTE_BENCH_LOWER_TEAM must be {PRESET_MIN_TEAM}-{PRESET_MAX_TEAM} "
+                "and different from upper"
+            )
 
         original = self.config
         self._confirm_dialog_stuck = 0

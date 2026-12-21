@@ -16,7 +16,7 @@ description: 在 ok-nte 轨外之境进行单半场 A/B 测轴（run_upper_bench
 | 概念 | 含义 |
 |---|---|
 | 大世界编队 1–6 | 手机编队页的预设 |
-| 轨外预设 1–4 | 各半场选用的游戏阵容 |
+| 轨外预设 1–6 | 各半场选用的游戏阵容 |
 | 固定队伍槽位 | 宿主按队内位置绑定的实现，可能覆盖识别 |
 | 工坊 team.json 0–3 | 包内从零开始的角色 index |
 
@@ -37,8 +37,8 @@ description: 在 ok-nte 轨外之境进行单半场 A/B 测轴（run_upper_bench
 | 变量 | 默认（单半场 / 全站） | 范围 |
 | --- | ---: | --- |
 | OK_NTE_BENCH_STATION | 12 | 限时环线站号 1–12 |
-| OK_NTE_BENCH_UPPER_TEAM | 1 / 3 | 游戏预设 1–4 |
-| OK_NTE_BENCH_LOWER_TEAM | 留空 / 2 | 游戏预设 1–4，且与 OK_NTE_BENCH_UPPER_TEAM 不同 |
+| OK_NTE_BENCH_UPPER_TEAM | 1 / 3 | 游戏预设 1–6 |
+| OK_NTE_BENCH_LOWER_TEAM | 留空 / 2 | 游戏预设 1–6，且与 OK_NTE_BENCH_UPPER_TEAM 不同 |
 | OK_NTE_BENCH_COMBAT_TIMEOUT | 360 / 360 | 每半场战斗墙钟 1–600 整秒，不含准备与转场等待 |
 | OK_NTE_BENCH_POLL_INTERVAL | 2.0 | HUD 采样间隔 0.3–60 秒 |
 | OK_NTE_BENCH_ALLOW_LEAVE_STATION | 0 | 仅允许 0 或 1，开跑前检查已有挑战 |

@@ -24,6 +24,7 @@ def load(path):
         "src.tasks.onetime.TracklessRealmTask")}
     realm = modules["src.tasks.onetime.TracklessRealmTask"]
     realm.TracklessRealmTask = Host
+    realm.PRESET_MIN_TEAM, realm.PRESET_MAX_TEAM = 1, 6
     realm.ROUTE_SPECIAL = "special"
     realm.ROUTE_STATION_COUNT = {"special": 12}
     with patch.dict(sys.modules, modules):
@@ -228,3 +229,20 @@ class Entries(unittest.TestCase):
             with patch.dict(os.environ, {"OK_NTE_BENCH_STATION": "oops"}, clear=True):
                 with self.assertRaisesRegex(ValueError, "OK_NTE_BENCH_STATION.*1, 12"):
                     task.run()
+
+    def test_preset_range(self):
+        for path in ENTRIES:
+            task = load(path)['Task']()
+            task.COMBAT_MAX_TIME = task.STATION_MAX_SECONDS = 600
+            task.config = {}
+            task.CONF_ROUTE, task.CONF_UPPER_TEAM, task.CONF_LOWER_TEAM = 'route', 'upper', 'lower'
+            task._reset_combat_state = Mock()
+            task.leave_station_if_inside = Mock(side_effect=RuntimeError('before combat'))
+            with patch.dict(os.environ, OK_NTE_BENCH_UPPER_TEAM='5',
+                            OK_NTE_BENCH_LOWER_TEAM='6', clear=True):
+                with self.assertRaisesRegex(RuntimeError, 'before combat'):
+                    task.run()
+                for invalid in ('0', '5', '7'):
+                    os.environ['OK_NTE_BENCH_LOWER_TEAM'] = invalid
+                    with self.assertRaisesRegex(ValueError, 'LOWER_TEAM'):
+                        task.run()

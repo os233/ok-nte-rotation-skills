@@ -31,8 +31,8 @@ Q 技能演出可能暂停 HUD 倒计时，战斗墙钟仍在计时。低 DPS �
 | 变量 | 默认（单半场 / 全站） | 范围与说明 |
 | --- | --- | --- |
 | `OK_NTE_BENCH_STATION` | `12` | 限时环线站号 `1–12` |
-| `OK_NTE_BENCH_UPPER_TEAM` | `1` / `3` | 轨外游戏预设 `1–4` |
-| `OK_NTE_BENCH_LOWER_TEAM` | 留空 / `2` | 非空或全站时取 `1–4`，且必须与 `OK_NTE_BENCH_UPPER_TEAM` 不同；单半场若上行预设调走下行全部角色导致下行空队，可设置它以补齐下行阵容，不打下行 |
+| `OK_NTE_BENCH_UPPER_TEAM` | `1` / `3` | 轨外游戏预设 `1–6` |
+| `OK_NTE_BENCH_LOWER_TEAM` | 留空 / `2` | 非空或全站时取 `1–6`，且必须与 `OK_NTE_BENCH_UPPER_TEAM` 不同；单半场若上行预设调走下行全部角色导致下行空队，可设置它以补齐下行阵容，不打下行 |
 | `OK_NTE_BENCH_COMBAT_TIMEOUT` | `360` / `360` | 每半场战斗墙钟 `1–600` 整秒，不含准备与转场等待 |
 | `OK_NTE_BENCH_POLL_INTERVAL` | `2.0` | HUD 采样间隔 `0.3–60` 秒 |
 | `OK_NTE_BENCH_ALLOW_LEAVE_STATION` | `0` | 仅允许 `0` 或 `1`；开跑前若已在站内，默认停止。退出可能丢失进度，只有用户明确授权该次退出后才能在服务启动前设为 `1`，完成后恢复 `0` |
@@ -65,7 +65,7 @@ A/B 每轮只改一个变量，路由超时与爆发手法分版本验证。后�
 | 概念 | 含义 |
 | --- | --- |
 | 大世界编队 1–6 | 手机编队页的预设，可用 `ok-nte-open-team` 操作 |
-| 轨外预设 1–4 | 各半场选用的游戏阵容，对应 `OK_NTE_BENCH_UPPER_TEAM` / `OK_NTE_BENCH_LOWER_TEAM` |
+| 轨外预设 1–6 | 各半场选用的游戏阵容，对应 `OK_NTE_BENCH_UPPER_TEAM` / `OK_NTE_BENCH_LOWER_TEAM` |
 | 固定队伍槽位 | 宿主按队内位置绑定的实现，可能覆盖识别；双队全站须关闭 |
 | 工坊 `team.json` 0–3 | 外置包内从零开始的角色 `index`，与游戏预设编号不是同一概念 |
 
