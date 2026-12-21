@@ -39,15 +39,17 @@ description: 在 ok-nte 轨外之境进行单半场 A/B 测轴（run_upper_bench
 | OK_NTE_BENCH_STATION | 12 | 限时环线站号 1–12 |
 | OK_NTE_BENCH_UPPER_TEAM | 1 / 3 | 游戏预设 1–4 |
 | OK_NTE_BENCH_LOWER_TEAM | 留空 / 2 | 游戏预设 1–4，且与 OK_NTE_BENCH_UPPER_TEAM 不同 |
-| OK_NTE_BENCH_COMBAT_TIMEOUT | 180 / 360 | 每半场战斗墙钟 1–600 整秒，不含准备与转场等待 |
+| OK_NTE_BENCH_COMBAT_TIMEOUT | 360 / 360 | 每半场战斗墙钟 1–600 整秒，不含准备与转场等待 |
 | OK_NTE_BENCH_POLL_INTERVAL | 2.0 | HUD 采样间隔 0.3–60 秒 |
 | OK_NTE_BENCH_ALLOW_LEAVE_STATION | 0 | 仅允许 0 或 1 |
 
 发现站内行线默认停止。退出可能丢失进度，只有用户明确授权该次退出后才能在服务启动前设置 `OK_NTE_BENCH_ALLOW_LEAVE_STATION=1`，完成后恢复。全站 CLI `--timeout` 至少覆盖 `COMBAT_TIMEOUT * 2 + 120` 秒，另留启动余量，调高战斗预算也要调高 CLI 上限。
 
+**单半场测轴前必须确认 GUI 常驻触发器 `AutoCombatTask` 已关闭。** 若原先启用，先临时关闭，验收结束且脱离战斗后再恢复。否则 MCP 独占任务退出后，触发器可能接管未结束的上行或下行战斗。
+
 单半场测轴时，若上行预设会调走下行阵容的全部角色，导致下行空队，可设置 `OK_NTE_BENCH_LOWER_TEAM` 补齐下行阵容，脚本仍在进入下行线时立即停止，不进行下行战斗。
 
-`OK_NTE_BENCH_COMBAT_TIMEOUT` 在 `run_upper_benchmark.py` 中默认 180 秒，在 `run_full_station_benchmark.py` 中默认每半场 360 秒。全站推荐 CLI 使用 `--timeout 1200`，为准备和转场留出时间。
+Q 技能演出可能暂停 HUD 倒计时，战斗墙钟仍在计时。低 DPS 或频繁开 Q 的队伍可将单半场 `OK_NTE_BENCH_COMBAT_TIMEOUT` 设为 360–600 秒。CLI 推荐 `--timeout 900`，为启动、准备和转场留足余量。全站推荐 CLI 使用 `--timeout 1200`，为准备和转场留出时间。
 
 确认唯一窗口、实时画面和服务。HTGame.exe 为高完整性时，获授权后用 [ok-use](https://github.com/ok-oldking/ok-use) 的 `launch(elevated=True)` 或在管理员终端启动匹配权限的服务。已有匹配实例时直接预检。需要新服务时在独立终端执行下面的启动命令。
 

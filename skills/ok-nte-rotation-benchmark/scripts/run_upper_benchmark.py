@@ -191,7 +191,7 @@ class Task(TracklessRealmTask):
         lower_team = None
         if os.getenv("OK_NTE_BENCH_LOWER_TEAM", "").strip():
             lower_team = _setting("LOWER_TEAM", 2, 1, 4)
-        self._timeout = _setting("COMBAT_TIMEOUT", 180, 1, self.COMBAT_MAX_TIME)
+        self._timeout = _setting("COMBAT_TIMEOUT", 360, 1, self.COMBAT_MAX_TIME)
         self._interval = _setting("POLL_INTERVAL", 2.0, 0.3, 60, float)
         if lower_team == team:
             raise ValueError("OK_NTE_BENCH_LOWER_TEAM must be 1-4 and different from upper")

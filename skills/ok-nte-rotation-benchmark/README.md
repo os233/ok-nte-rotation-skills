@@ -11,6 +11,10 @@
 | 单半场 | [scripts/run_upper_benchmark.py](scripts/run_upper_benchmark.py) | 只打上行线，适合迭代上行轴；确认转入下行线即停止并交还控制，成功返回 `upper_cleared` |
 | 全站双半场 | [scripts/run_full_station_benchmark.py](scripts/run_full_station_benchmark.py) | 连打上下行，验收全站通关；清站返回 `station_cleared`，日志包含转场时的 `BENCH_UPPER_*` 与清站时的 `BENCH_LOWER_*` |
 
+**单半场测轴前必须确认 GUI 常驻触发器 `AutoCombatTask` 已关闭。** 若原先启用，先临时关闭，验收结束且脱离战斗后再恢复。否则 MCP 独占任务退出后，触发器可能接管未结束的上行或下行战斗。
+
+Q 技能演出可能暂停 HUD 倒计时，战斗墙钟仍在计时。低 DPS 或频繁开 Q 的队伍可将单半场 `OK_NTE_BENCH_COMBAT_TIMEOUT` 设为 360–600 秒。CLI 推荐 `--timeout 900`，为启动、准备和转场留足余量。
+
 两者均作为 MCP `run-task` 入口运行，需在宿主根目录执行，且每轮只选一个：
 
 ```powershell
@@ -29,7 +33,7 @@
 | `OK_NTE_BENCH_STATION` | `12` | 限时环线站号 `1–12` |
 | `OK_NTE_BENCH_UPPER_TEAM` | `1` / `3` | 轨外游戏预设 `1–4` |
 | `OK_NTE_BENCH_LOWER_TEAM` | 留空 / `2` | 非空或全站时取 `1–4`，且必须与 `OK_NTE_BENCH_UPPER_TEAM` 不同；单半场若上行预设调走下行全部角色导致下行空队，可设置它以补齐下行阵容，脚本仍会在进入下行线时立即停止 |
-| `OK_NTE_BENCH_COMBAT_TIMEOUT` | `180` / `360` | 每半场战斗墙钟 `1–600` 整秒，不含准备与转场等待 |
+| `OK_NTE_BENCH_COMBAT_TIMEOUT` | `360` / `360` | 每半场战斗墙钟 `1–600` 整秒，不含准备与转场等待 |
 | `OK_NTE_BENCH_POLL_INTERVAL` | `2.0` | HUD 采样间隔 `0.3–60` 秒 |
 | `OK_NTE_BENCH_ALLOW_LEAVE_STATION` | `0` | 仅允许 `0` 或 `1`；默认发现角色已在站内行线时停止。退出可能丢失进度，只有用户明确授权该次退出后才能在服务启动前设为 `1`，完成后恢复 `0` |
 

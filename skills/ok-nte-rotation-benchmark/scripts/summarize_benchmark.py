@@ -97,6 +97,9 @@ def summarize(directory, include_excerpts=False):
     categories = defaultdict(Counter)
     with (path.open(encoding="utf-8-sig", errors="replace") if available else nullcontext(())) as stream:
         for line in stream:
+            if route := ROUTE.search(line):
+                event = route[1]
+                routes["failed" if event == "target dead" else event] += 1
             if issue := LEVEL.match(line):
                 level, message = issue.groups()
                 counts[level] += 1
@@ -137,9 +140,6 @@ def summarize(directory, include_excerpts=False):
                 )
                 actions[char][kind] += 1
                 actions[char]["total"] += 1
-            if route := ROUTE.search(line):
-                event = route[1]
-                routes["failed" if event == "target dead" else event] += 1
 
     first, last = result.get("hud_first"), result.get("hud_last")
     elapsed_sec = result.get("elapsed_sec")

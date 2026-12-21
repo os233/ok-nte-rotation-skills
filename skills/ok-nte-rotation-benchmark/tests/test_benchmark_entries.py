@@ -98,6 +98,17 @@ class Entries(unittest.TestCase):
         self.assertEqual(task.STATION_MAX_SECONDS, 600)
         self.assertNotIn("_halves", vars(task))
 
+    def test_upper_default_timeout(self):
+        task = load(ROOT / "scripts" / "run_upper_benchmark.py")["Task"]()
+        task.COMBAT_MAX_TIME = 600
+        task.config = {}
+        task.CONF_ROUTE, task.CONF_UPPER_TEAM = "route", "upper"
+        task._reset_combat_state = Mock()
+        task.leave_station_if_inside = Mock(side_effect=RuntimeError("stop before combat"))
+        with patch.dict(os.environ, clear=True), self.assertRaisesRegex(RuntimeError, "stop before combat"):
+            task.run()
+        self.assertEqual(task._timeout, 360)
+
     def test_bad_setting(self):
         for path in ENTRIES:
             task = load(path)["Task"]()

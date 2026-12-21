@@ -48,6 +48,20 @@ class Summary(unittest.TestCase):
         self.assertEqual(data["halves"]["upper"]["hud_seconds"], 19)
         self.assertIsNone(data["hud_seconds"])
 
+    def test_route_events_and_issue_counts(self):
+        self.log.write_text(
+            "INFO planner:strict route locked: A\n"
+            "WARNING planner:strict route deadline expired, route unlocked: A\n"
+            "ERROR planner:strict route failed: B\n",
+            encoding="utf8",
+        )
+        data = sb.summarize(self.folder)
+        self.assertEqual(data["strict_route"]["locked"], 1)
+        self.assertEqual(data["strict_route"]["expired"], 1)
+        self.assertEqual(data["strict_route"]["failed"], 1)
+        self.assertEqual(data["issues"]["WARNING"]["count"], 1)
+        self.assertEqual(data["issues"]["ERROR"]["count"], 1)
+
     def test_private_cli(self):
         fake = "X:" + "\\Users\\" + "example\\file"
         self.log.write_text(f"WARNING private {fake} token=hidden\nERROR Bearer hidden\n")
