@@ -1,6 +1,6 @@
 ---
 name: ok-nte-rotation-authoring
-description: 查询异环角色技能名、技能机制、分段倍率、等级成长和冷却，回答某角色 E/Q 怎么用。离线验包、校验轴包与 Planner 签名。Write, review, port, or debug ok-nte combat rotations (轴/出招表/轮转) and external character packages. Use when asked to create a team rotation, add or modify a character's combat_plan, explain how to write 轴, adapt a Workshop community plan, or diagnose a rotation that drops actions or fights the planner. Covers the current no-context planner API, role profiles, action registration, routes, reservations, windows, fixed-axis scripts, classification of downloaded plans, and verification.
+description: 批量查询异环角色主动与被动技能、各技能不同等级的倍率、技能名、技能机制、分段倍率、等级成长和冷却，回答某角色 E/Q 怎么用。离线验包、校验轴包与 Planner 签名。Write, review, port, or debug ok-nte combat rotations (轴/出招表/轮转) and external character packages. Use when asked to create a team rotation, add or modify a character's combat_plan, explain how to write 轴, adapt a Workshop community plan, or diagnose a rotation that drops actions or fights the planner. Covers the current no-context planner API, role profiles, action registration, routes, reservations, windows, fixed-axis scripts, classification of downloaded plans, and verification.
 ---
 
 # ok-nte 轮转开发

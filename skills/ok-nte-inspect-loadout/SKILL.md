@@ -1,6 +1,6 @@
 ---
 name: ok-nte-inspect-loadout
-description: 查询本人游戏角色技能页、异能详情、实装技能等级、描述、分段倍率、冷却和资源，或写轴前需要核查异环当前队伍实际配装时，用 ok-use 前台截图采集 1–4 号位的弧盘、空幕、卡带、觉醒或信息面板，供多模态读图确认 Buff 与 R 冷却。
+description: 批量采集本人游戏角色技能页、离线复核分页截图、异能详情、实装技能等级、描述、分段倍率、冷却和资源，或写轴前需要核查异环当前队伍实际配装时，用 ok-use 前台截图采集 1–4 号位的弧盘、空幕、卡带、觉醒或信息面板，供多模态读图确认 Buff 与 R 冷却。
 ---
 
 # 采集当前队伍配装
@@ -9,7 +9,7 @@ description: 查询本人游戏角色技能页、异能详情、实装技能等�
 
 ## 串行交接
 
-先确认游戏处于大世界、简中、1920×1080 客户区（16:9），窗口可见、未最小化且可控。若已在角色界面，加 `--already-open`。战斗、其他菜单或弹窗中停止。脚本无法识别当前页面。
+先确认游戏处于大世界、简中、1920×1080 客户区（16:9），窗口可见、未最小化且可控。若已在角色界面，加 `--already-open`。战斗、其他菜单或弹窗中停止。脚本无法判定初始页面。
 
 在本 Skill 目录运行。将 `$ProjectPython`、`$McpCli`、`$ProjectRoot` 分别指向宿主解释器、编排工具 mcp_cli.py 和 ok-nte 根目录，`$OkUsePython` 指向装有 ok-use 的解释器。
 
@@ -39,15 +39,31 @@ if ($LASTEXITCODE -ne 0) { throw 'MCP idle check failed' }
 
 ## 核对游戏技能页
 
-用户只问公开机制时用[写轴检索](../ok-nte-rotation-authoring/references/skill-lookup.md)。需要实装证据时先按上文核实授权、窗口、任务空闲、当前阵容和槽位。不要为查技能切换预设。角色列表包含非队伍成员，须读头像或信息页确认身份。
+只问机制走[公开检索](../ok-nte-rotation-authoring/references/skill-lookup.md)。用户提供了截图就先读图。要求核对实装时，显式指定槽位，先在信息页核对角色和形态，角色列表还包括非队伍成员。不要切换预设。详情采集与离线复核使用带 Pillow 的解释器。
+
+先预览范围和保存上限。已有截图可直接跳到复核，两步都不连接游戏。
 
 ```powershell
-& $OkUsePython scripts/inspect_loadout.py --out ./overview --slots 1 --tabs info,skills
-& $OkUsePython scripts/inspect_loadout.py --out ./detail --slots 1 --tabs skills --skill e --scrolls 2 --delay 1
+$detail = @('--out','./detail','--slots','1','--tabs','skills','--skill','all')
+& $OkUsePython scripts/inspect_loadout.py @detail --auto-scroll --page-limit 14 --plan
 ```
 
-每次新建空目录。`skills` 打开异能总览。`--skill a/e/q/support` 四选一，须单独使用 `--tabs skills`。每个槽先存总览，再分别保存描述和属性首屏。`--scrolls` 为每栏向下滚动的额外次数（0–8），多页有重叠，未见末尾就注明局部。每页读图确认高亮、技能名、当前 Lv.、形态和效果名。`--keep-open` 停留在总览。被动与角色特性用已授权的逐步看图方式核查。
+实机仅在已授权、上文窗口和空闲检查通过后执行。使用新空目录。若在角色总览已打开的状态开始，加 `--already-open`。遇到弹窗、布局不符或高亮错误立即停，确认实际页面后再恢复。禁止点击下一级、升级、材料或突破。
 
-1100×619 坐标帧下，异能页签位于 (55,353)，A/E/Q/援护图标依次为 (560,275)、(664,275)、(767,275)、(570,454)。详情会改变布局，描述和属性位于 (835,140)、(988,140)，只在说明区域滚动。禁止点击下一级、材料、升级和突破。遇到弹窗或布局不符立即停。当前标定已实测妮夏 E，其他角色及满级布局需先看图确认。
+```powershell
+& $OkUsePython scripts/inspect_loadout.py @detail --auto-scroll --page-limit 14
+```
 
-按 `manifest.json` 顺序读 `slot1_skills_e_description_0.png` 和 `slot1_skills_e_attributes_0.png` 等。上方当前等级与下方升级目标分开。普通段、强化段、资源、心灵伤害、环合值和冷却分行。部分遮挡不补猜。仅在本机读图，禁止上传原图、UID 或本机路径。完成后复核返回大世界。
+- `--tabs skills` 单独采总览。加 `--skill all` 依次采普攻、变轨、极轨、援护技的描述和属性，也可选 `--skill "普攻,E,援护"`。被动、特性需另行看图。`--keep-open` 成功后保留总览，否则结束时复核已回大世界。
+- 换栏先检查滚动位置，发现停在中间或底部时有限回滚。自动模式每栏默认最多 14 页（含首屏，可设 3–24），到底、连续两次画面近似或达上限即停。旧用法 `--skill e --scrolls 2` 固定追加两页，不能同时开自动模式。
+- 每页通过画面检查后更新 `manifest.json`。中断后保留成功页，未列入清单的图片不得当作已核验证据。重采缺栏所在技能用新目录。
+
+### 离线复核
+
+```powershell
+& $OkUsePython scripts/inspect_loadout.py @detail --audit
+```
+
+按原槽位、技能范围复核文件、顺序、技能高亮、分栏和首尾位置。退出码 3 表示 `needs_review` 非零，逐项看 `sections`。`unchanged`、`limit` 和 `fixed` 都不能单独证明到底。无滚动条时检查首屏末行和留白。实机抽查中，普攻、E、Q 六栏可确认首尾，援护两栏需人工确认。退出码 0 也只覆盖画面检查，仍需核对是否跨页漏行。
+
+按清单读图，确认角色、技能名、当前 Lv. 与形态，排除下一级预览。分别记录分段倍率、强化条件、资源、心灵伤害、环合值和冷却，重叠行去重，遮挡项标未知。与公开表按同等级同效果对照。只在本机保留原图，不上传 UID、截图或本机路径。

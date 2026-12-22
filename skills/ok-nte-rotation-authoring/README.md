@@ -84,3 +84,5 @@ python -m unittest discover -s skills/ok-nte-rotation-authoring/tests -v
 ## 角色技能和队伍经验
 
 查[技能名称、机制和分级倍率](references/skill-lookup.md)，查[队伍与历史版本](../ok-nte-rotation-library/SKILL.md)。
+
+[角色技能检索](references/skill-lookup.md)支持整套主动与被动、逐技能等级和同名形态确认。运行 `python scripts/skill_lookup.py 早雾 --levels "a=7,e=8,q=9,support=6"`。
