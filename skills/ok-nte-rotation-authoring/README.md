@@ -12,7 +12,7 @@
 
 ## 写轴参考
 
-按 [research-sources.md](references/research-sources.md) 先查工坊，再按用途查角色机制、配队攻略和实战视频。用 [fetch_workshop_refs.py](scripts/fetch_workshop_refs.py) 在线列出或下载只读参考文件（Python 3.12 标准库）。在本 Skill 目录执行 `python scripts/fetch_workshop_refs.py --list --query Zero`, 确认范围后将 `--list` 换为 `--dest "$env:TEMP/workshop-zero"`。只做静态审阅, 严禁导入或执行未审查代码。
+按 [research-sources.md](references/research-sources.md) 先查工坊，再按用途查角色机制、配队攻略和实战视频；完整八站清单、优先级和公开页面抽查记录见该文件。用 [fetch_workshop_refs.py](scripts/fetch_workshop_refs.py) 联网列出或下载只读参考文件（Python 3.12 标准库）。在本 Skill 目录执行 `python scripts/fetch_workshop_refs.py --list --query Zero`，确认范围后将 `--list` 换为 `--dest "$env:TEMP/workshop-zero"`；目标目录必须尚不存在，且应位于宿主、自动加载目录和 Python 搜索路径之外。文件设为只读，只做静态审阅，严禁导入或执行未审查代码。
 
 ## classify_plan.py 与 validate_package.py
 
@@ -27,7 +27,7 @@
 python scripts/classify_plan.py $ArchiveOrDirectory --json
 ```
 
-- 输入为目录时，会收集目录下的 `*.zip` 并按文件名排序；也可传入多个 ZIP 路径。
+- 输入为目录时，只收集顶层 `*.zip` 并按文件名排序，不递归子目录；也可传入多个 ZIP 路径。已解压的单个包目录请用 `validate_package.py` 校验。
 - `new_api` / `legacy_api`：是否出现当前无参 Planner 写法或旧兼容 API。
 - `internal_access`：是否访问 `task._*`、调用 `_switch_to_char()` / `decide_switch()`，或使用 `sys.path`、`import time` 等。
 - `fixed_axis`：是否出现 `skip_combat_check`、`has_intro=False`、`def perform(` 等固定轴特征。
@@ -85,4 +85,4 @@ python -m unittest discover -s skills/ok-nte-rotation-authoring/tests -v
 
 查[技能名称、机制和分级倍率](references/skill-lookup.md)，查[队伍与历史版本](../ok-nte-rotation-library/SKILL.md)。
 
-[角色技能检索](references/skill-lookup.md)支持整套主动与被动、逐技能等级和同名形态确认。运行 `python scripts/skill_lookup.py 早雾 --levels "a=7,e=8,q=9,support=6"`。
+[角色技能检索](references/skill-lookup.md)需联网只读，支持整套主动与被动、逐技能等级和同名形态确认。运行 `python scripts/skill_lookup.py 早雾 --levels "a=7,e=8,q=9,support=6"`。要求本人实装等级时先用[角色页采集与复核](../ok-nte-inspect-loadout/SKILL.md)取得游戏内当前值。
