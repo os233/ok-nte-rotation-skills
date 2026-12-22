@@ -1,6 +1,6 @@
 ---
 name: ok-nte-inspect-loadout
-description: 写轴前需要核查异环当前队伍实际配装时，用 ok-use 前台截图采集 1–4 号位的弧盘、空幕、卡带、觉醒或信息面板，供多模态读图确认 Buff 与 R 冷却。
+description: 查询本人游戏角色技能页、异能详情、实装技能等级、描述、分段倍率、冷却和资源，或写轴前需要核查异环当前队伍实际配装时，用 ok-use 前台截图采集 1–4 号位的弧盘、空幕、卡带、觉醒或信息面板，供多模态读图确认 Buff 与 R 冷却。
 ---
 
 # 采集当前队伍配装
@@ -36,3 +36,18 @@ if ($LASTEXITCODE -ne 0) { throw 'MCP idle check failed' }
 按 `manifest.json` 数组顺序查看 `slot{n}_{tab}.png`。每项仅含相对文件名 `file`、槽位 `slot`、页签 `tab`、保存帧像素尺寸 `width` 和 `height`、UTC 时间 `captured_at`。截图可能包含账号信息，保留在本地。
 
 先确认角色与页签高亮，再读弧盘名称、等级、混频阶数、被动与 R 调弧冷却，核对空幕基础属性、卡带套装名和 [2] / [4] Buff 的触发条件与持续时间。需要时核对觉醒。错页或文字不清时标记未确认并重采，勿据文件名推断实际穿戴。
+
+## 核对游戏技能页
+
+用户只问公开机制时用[写轴检索](../ok-nte-rotation-authoring/references/skill-lookup.md)。需要实装证据时先按上文核实授权、窗口、任务空闲、当前阵容和槽位。不要为查技能切换预设。角色列表包含非队伍成员，须读头像或信息页确认身份。
+
+```powershell
+& $OkUsePython scripts/inspect_loadout.py --out ./overview --slots 1 --tabs info,skills
+& $OkUsePython scripts/inspect_loadout.py --out ./detail --slots 1 --tabs skills --skill e --scrolls 2 --delay 1
+```
+
+每次新建空目录。`skills` 打开异能总览。`--skill a/e/q/support` 四选一，须单独使用 `--tabs skills`。每个槽先存总览，再分别保存描述和属性首屏。`--scrolls` 为每栏向下滚动的额外次数（0–8），多页有重叠，未见末尾就注明局部。每页读图确认高亮、技能名、当前 Lv.、形态和效果名。`--keep-open` 停留在总览。被动与角色特性用已授权的逐步看图方式核查。
+
+1100×619 坐标帧下，异能页签位于 (55,353)，A/E/Q/援护图标依次为 (560,275)、(664,275)、(767,275)、(570,454)。详情会改变布局，描述和属性位于 (835,140)、(988,140)，只在说明区域滚动。禁止点击下一级、材料、升级和突破。遇到弹窗或布局不符立即停。当前标定已实测妮夏 E，其他角色及满级布局需先看图确认。
+
+按 `manifest.json` 顺序读 `slot1_skills_e_description_0.png` 和 `slot1_skills_e_attributes_0.png` 等。上方当前等级与下方升级目标分开。普通段、强化段、资源、心灵伤害、环合值和冷却分行。部分遮挡不补猜。仅在本机读图，禁止上传原图、UID 或本机路径。完成后复核返回大世界。

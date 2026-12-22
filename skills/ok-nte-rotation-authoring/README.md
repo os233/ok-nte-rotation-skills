@@ -80,3 +80,7 @@ python -m unittest discover -s skills/ok-nte-rotation-authoring/tests -v
 ```
 
 单测覆盖分类器、归档校验器和下载器。下载器使用 mock, 不访问外网、不导入工坊包、不连接宿主。
+
+## 角色技能和队伍经验
+
+查[技能名称、机制和分级倍率](references/skill-lookup.md)，查[队伍与历史版本](../ok-nte-rotation-library/SKILL.md)。

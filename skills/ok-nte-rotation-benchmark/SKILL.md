@@ -9,6 +9,8 @@ description: 用于测轴、验轴、预检、按运行 ID 续查和多轮复盘
 
 只读复盘按第 1 步设置路径后直接到第 5 步。安装、改队、提权和游戏输入须在用户授权范围内，仅通过可见 UI、截图、OCR 和普通键鼠交互。不要输出令牌、账号、本机路径或原始截图。
 
+用户说“继续”“上次哪里慢”“按队伍迭代”时，先查[队伍经验库](../ok-nte-rotation-library/SKILL.md)。先分清历史参考、已安装版、候选父版和回退目标。若暂停实测，只读旧日志，不开服务。用户没有提供 ID 时按本机记录的站点、角色类、版本证据和时间核对，存在多个可能时列出候选。
+
 ## 1. 离线校验
 
 按[写轴 Skill](../ok-nte-rotation-authoring/SKILL.md)校验包。将 `$ProjectRoot` 设为 [ok-nte](https://github.com/BnanZ0/ok-nte) 宿主目录，`$ProjectPython` 为宿主解释器，`$SkillRoot` 为本 Skill 目录，`$McpCli` 为 [ok-use-ok-mcp-orchestration](https://github.com/os233/ok-use-ok-mcp-orchestration) 的 MCP CLI 脚本路径。实机命令在宿主根目录运行，离线汇总仅需标准库。
@@ -57,6 +59,8 @@ Q 技能演出可能暂停 HUD 倒计时，战斗墙钟仍在计时。低 DPS �
 ```powershell
 & $ProjectPython -m ok mcp --config src.config:config --port 0
 ```
+
+新版编排工具可先执行 `& $ProjectPython $McpCli --project $ProjectRoot guide --wait-ready 30`，已知 ID 追加 `--run-id $run`。只等待服务就绪，不自动提交。忙碌或未知时保持只读。委派时仅一人有权提交，其他人只读复核状态和业务证据。
 
 在客户端终端分别运行以下命令。确认项目一致、在线、空闲，且没有其他 GUI 任务或常驻自动战斗抢输入。任一失败就停。
 

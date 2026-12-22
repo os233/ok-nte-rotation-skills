@@ -97,3 +97,5 @@ python -m unittest discover -s skills/ok-nte-rotation-benchmark/tests -v
 ```
 
 单测使用 mock 宿主模块与临时日志，不连接游戏或 MCP；通过仅表示入口逻辑与离线汇总逻辑正确，不代表实机轴已验证。
+
+写轴前查[队伍经验库](../ok-nte-rotation-library/SKILL.md)。验轴后参照[指标口径](references/metrics.md)报告连段、重击与闪避证据。

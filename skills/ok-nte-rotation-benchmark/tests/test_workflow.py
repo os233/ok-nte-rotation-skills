@@ -66,6 +66,21 @@ class Workflow(unittest.TestCase):
         )
         return folder
 
+    def test_team5_evidence(self):
+        folder = self.run_data(upper_team=5)
+        (folder / "run.log").write_text(
+            "BENCH5 chain end casts=1 reason=gap_timeout normals=6 q1=True\n"
+            "BENCH5 chain end casts=3 reason=chain_timeout normals=5 q1=True\n"
+            "BENCH5 heavy start casts=3\nExecuting dodge\nBENCH5 heavy end\nExecuting dodge\n"
+            "BENCH5 chain end casts=2 reason=chain_timeout\n"
+        )
+        data = wf.summarize(folder)
+        self.assertEqual(data["heavy"]["dodges_during_hold"], 1)
+        self.assertEqual(data["chains"]["second_e"], 2)
+        self.assertEqual(data["chains"]["instrumented"], 2)
+        self.assertEqual(data["chains"]["with_normals"], 2)
+        self.assertEqual(data["chains"]["second_e_after_normals"], 1)
+
     def test_single_json_review(self):
         self.run_data("base", hud_last="08:56")
         self.run_data()

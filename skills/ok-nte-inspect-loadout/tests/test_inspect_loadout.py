@@ -33,6 +33,20 @@ class InspectLoadout(unittest.TestCase):
             Path(path).write_bytes(b"mock")
         return {"image_size": [max_size, round(max_size * 9 / 16)], "real_size": [1920, 1080]}
 
+    def test_skill_pages(self):
+        args = self.args + ["--slots", "1", "--tabs", "skills", "--skill", "e", "--scrolls", "1"]
+        self.assertEqual(script.main(args), 0)
+        pages = json.loads((self.out / "manifest.json").read_text())
+        self.assertEqual([row["tab"] for row in pages], [
+            "skills", "skills_e_description_0", "skills_e_description_1",
+            "skills_e_attributes_0", "skills_e_attributes_1",
+        ])
+        self.assertEqual(self.ok.scroll.call_count, 2)
+        self.assertTrue(all(c.kwargs["y"] < 480 for c in self.ok.click.call_args_list))
+        self.ok.reset_mock()
+        self.assertEqual(script.main(args), 1)
+        self.ok.click.assert_not_called()
+
     def test_invalid_arguments(self):
         for flag, value in [("--slots", "0"), ("--slots", "1,5"), ("--tabs", "arc,bad"),
                             ("--tabs", "drive,drive"), ("--delay", "0"), ("--delay", "-1"),

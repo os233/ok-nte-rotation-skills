@@ -10,3 +10,5 @@ python scripts/inspect_loadout.py --out ./detail --slots 1,2 --tabs info,arc,dri
 默认保存四个槽位的弧盘和空幕共 8 张 PNG 及 `manifest.json`，并尝试按 Esc 退出。用多模态读图核对实际配装。已打开角色页时加 `--already-open`，需保留页面时加 `--keep-open`。
 
 离线 mock 测试只需 Python 3.12 标准库，在本目录执行 `python -m unittest discover -s tests -v`。
+
+可用 `--tabs skills --skill e --scrolls 2` 核实实装等级和倍率。详见[技能页操作](SKILL.md)。

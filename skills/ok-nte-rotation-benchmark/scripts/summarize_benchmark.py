@@ -92,6 +92,7 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
     excerpts = {"ERROR": [], "WARNING": []}
     diagnostics = Counter()
     heavy = {"started": 0, "ended": 0, "dodges_during_hold": 0}
+    chains = Counter()
     holding = False
     loaded = None
     sound = None
@@ -104,10 +105,20 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
         for line in stream:
             if event := re.search(r"HUD_TIMER_(OUTLIER|OUT_OF_RANGE|REANCHOR)=", line):
                 diagnostics[event[1].lower()] += 1
-            if "BENCH6 heavy start" in line:
+            if chain := re.search(r"BENCH5 chain end casts=(\d+) reason=(\w+)(?: normals=(\d+))?", line):
+                casts = int(chain[1])
+                chains["total"] += 1
+                chains[chain[2]] += 1
+                chains["second_e"] += int(casts >= 2)
+                if chain[3] is not None:
+                    chains["instrumented"] += 1
+                    used_normals = int(chain[3]) > 0
+                    chains["with_normals"] += int(used_normals)
+                    chains["second_e_after_normals"] += int(used_normals and casts >= 2)
+            if "BENCH6 heavy start" in line or "BENCH5 heavy start" in line:
                 heavy["started"] += 1
                 holding = True
-            elif "BENCH6 heavy end" in line:
+            elif "BENCH6 heavy end" in line or "BENCH5 heavy end" in line:
                 heavy["ended"] += 1
                 holding = False
             elif holding and "Executing dodge" in line:
@@ -206,6 +217,7 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
         "combat_timeout": result.get("combat_timeout"),
         "exited_to_platform": result.get("exited_to_platform"),
         "hud_diagnostics": dict(diagnostics),
+        "chains": dict(chains) or None,
         "heavy": heavy if heavy["started"] or heavy["ended"] else None,
         "station_incomplete": incomplete,
         "log_available": available,

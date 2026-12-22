@@ -1,17 +1,27 @@
 # ok-nte-rotation-skills
 
-面向 `ok-nte` 外置写轴与轨外之境任务验轴的配套 Skill 集合。单仓库包含 4 个独立的 Skill，既可单独安装，也可配合形成“写轴 → 校验 → 实机测轴 → 日志复盘”的流程。
+面向 `ok-nte` 外置写轴与轨外之境任务验轴的配套 Skill 集合。单仓库包含 5 个独立的 Skill，既可单独安装，也可配合形成“写轴 → 校验 → 实机测轴 → 日志复盘”的流程。
 
-本仓库 [ok-nte-rotation-skills](https://github.com/os233/ok-nte-rotation-skills) 提供四个 Skill，工坊社区角色与出招表代码见 [ok-nte-char-code](https://github.com/BnanZ0/ok-nte-char-code)。
+本仓库 [ok-nte-rotation-skills](https://github.com/os233/ok-nte-rotation-skills) 提供五个 Skill，工坊社区角色与出招表代码见 [ok-nte-char-code](https://github.com/BnanZ0/ok-nte-char-code)。
 
 ```powershell
 git clone https://github.com/os233/ok-nte-rotation-skills.git
 ```
 
+## 一句话开始
+
+告诉 agent 目标即可。先核对上下文和已有记录，按用户的操作范围执行。脚本路径、运行 ID 和核对流程由 agent 负责。
+
+- “队伍五上次为什么慢？只复盘。” → [队伍卡片和历史](skills/ok-nte-rotation-library/SKILL.md)，本机有日志时再离线复核。
+- “妮夏 E 是什么？查我现在的倍率。” → [公开资料](skills/ok-nte-rotation-authoring/references/skill-lookup.md)与[游戏异能页](skills/ok-nte-inspect-loadout/SKILL.md)对照。
+- “给这套写个轴，先别装。” → 确认四槽、机制、增益和交接，交付已静态校验的独立 ZIP。
+- “继续刚才那局。” → [编排工具](https://github.com/os233/ok-use-ok-mcp-orchestration)核对 ID 和状态，已有任务只续查。
+
 ## 包含的 Skill
 
 | Skill 目录 | 用途 | 关键脚本与资源 | 运行依赖 |
 | --- | --- | --- | --- |
+| [`skills/ok-nte-rotation-library`](skills/ok-nte-rotation-library/SKILL.md) | 按自然语言目标、队号、分类和角色查历史 | [wish.py](skills/ok-nte-rotation-library/scripts/wish.py)、队伍卡 | Python 标准库，离线只读 |
 | [`skills/ok-nte-open-team`](skills/ok-nte-open-team/SKILL.md) | 通过可见 UI 打开大世界编队、按编号选择预设队伍，并可选启用 | [scripts/open_team.py](skills/ok-nte-open-team/scripts/open_team.py) | 已安装 ok-use 与 Pillow 的解释器、受控游戏窗口（1920x1080、16:9、简中） |
 | [`skills/ok-nte-inspect-loadout`](skills/ok-nte-inspect-loadout/SKILL.md) | 写轴前采集当前队伍配装截图，读图核对弧盘、空幕 Buff、R 冷却与觉醒 | [scripts/inspect_loadout.py](skills/ok-nte-inspect-loadout/scripts/inspect_loadout.py) | 装有 ok-use 的解释器、可控简中窗口（1920×1080） |
 | [`skills/ok-nte-rotation-authoring`](skills/ok-nte-rotation-authoring/SKILL.md) | 编写外置角色轮转包、审查与迁移既有包、指引 `ok-nte` 源码贡献 | [scripts/validate_package.py](skills/ok-nte-rotation-authoring/scripts/validate_package.py)、[scripts/classify_plan.py](skills/ok-nte-rotation-authoring/scripts/classify_plan.py)、[assets/team.json](skills/ok-nte-rotation-authoring/assets/team.json)、[assets/rotation_template.py](skills/ok-nte-rotation-authoring/assets/rotation_template.py)、`references/` | 离线校验与分类仅需 Python 3.12 标准库；实机验证另需 `ok-nte` 与测轴 Skill |
@@ -41,14 +51,14 @@ git clone https://github.com/os233/ok-nte-rotation-skills.git
 
 ## 多宿主安装
 
-将 `skills/` 下的四个目录原样复制到宿主对应的 skills 目录，保留文件夹名称：
+将 `skills/` 下的五个目录原样复制到宿主对应的 skills 目录，保留文件夹名称：
 
 - `.agents/skills/`
 - `~/.codex/skills/`
 - `~/.codebuddy/skills/`
 - `~/.claude/skills/`
 
-四个目录为 `ok-nte-open-team`、`ok-nte-inspect-loadout`、`ok-nte-rotation-authoring`、`ok-nte-rotation-benchmark`。每个 Skill 目录自带 `SKILL.md` 和 `scripts/`，并按需提供 `references/` 等资源，可独立加载。避免在多个位置同时保留同名旧副本，以免宿主重复加载或命中过期版本；更新时整体替换对应目录。
+五个目录为 `ok-nte-rotation-library`、`ok-nte-open-team`、`ok-nte-inspect-loadout`、`ok-nte-rotation-authoring`、`ok-nte-rotation-benchmark`。每个 Skill 目录自带 `SKILL.md` 和 `scripts/`，并按需提供 `references/` 等资源，可独立加载。避免在多个位置同时保留同名旧副本，以免宿主重复加载或命中过期版本；更新时整体替换对应目录。
 
 ## 端到端使用示例
 

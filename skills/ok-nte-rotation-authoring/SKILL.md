@@ -1,9 +1,13 @@
 ---
 name: ok-nte-rotation-authoring
-description: 离线验包、校验轴包与 Planner 签名。Write, review, port, or debug ok-nte combat rotations (轴/出招表/轮转) and external character packages. Use when asked to create a team rotation, add or modify a character's combat_plan, explain how to write 轴, adapt a Workshop community plan, or diagnose a rotation that drops actions or fights the planner. Covers the current no-context planner API, role profiles, action registration, routes, reservations, windows, fixed-axis scripts, classification of downloaded plans, and verification.
+description: 查询异环角色技能名、技能机制、分段倍率、等级成长和冷却，回答某角色 E/Q 怎么用。离线验包、校验轴包与 Planner 签名。Write, review, port, or debug ok-nte combat rotations (轴/出招表/轮转) and external character packages. Use when asked to create a team rotation, add or modify a character's combat_plan, explain how to write 轴, adapt a Workshop community plan, or diagnose a rotation that drops actions or fights the planner. Covers the current no-context planner API, role profiles, action registration, routes, reservations, windows, fixed-axis scripts, classification of downloaded plans, and verification.
 ---
 
 # ok-nte 轮转开发
+
+## 从需求开始
+
+用户只给队名、编号或“继续上次”时，先查[队伍经验库](../ok-nte-rotation-library/SKILL.md)，核实当前槽位、父版和上一次失败原因。只问技能直接走[技能检索](references/skill-lookup.md)，不启动游戏。只要求写轴时交付独立包，保留原安装。用户给了截图先读图，要求核对本人当前值时再走[游戏异能页](../ok-nte-inspect-loadout/SKILL.md)。
 
 ## 第 0 步：写轴前调研
 
