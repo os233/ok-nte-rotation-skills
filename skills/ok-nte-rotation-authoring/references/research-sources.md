@@ -31,9 +31,52 @@ python scripts/fetch_workshop_refs.py --query Zero --dest "$env:TEMP/workshop-ze
 
 逐项检查全部标记, 它们可同时出现。解析失败或缺少源码时保留疑点。静态通过不代表安全或运行时兼容。
 
-## 2. 四站机制必查
+## 2. 异环 Wiki 与攻略站汇总
 
-逐站核对 [哔哩哔哩 Wiki](https://wiki.biligame.com/yh/)、[Fandom](https://neverness-to-everness.fandom.com/)、[nte.hq1.pro](https://nte.hq1.pro/) 和 [everness.info](https://everness.info/zh-Hans)。每个角色按版本、技能等级和命座记录以下项目。
+| 来源 | 链接 | 适用内容 |
+| --- | --- | --- |
+| 异环信息站 | [ntestation.com](https://www.ntestation.com/) | 角色机制、技能倍率、觉醒、战斗系统 |
+| 渡鸦攻略站 | [mygamewiki.com](https://mygamewiki.com/) | 配队推荐、输出手法、环合图鉴、配队工具 |
+| Prydwen | [prydwen.gg](https://www.prydwen.gg/neverness-to-everness) | 英文评测、配装、循环、伤害计算 |
+| 环世全鉴 | [wiki.mysqil.com](https://wiki.mysqil.com/) | 中文角色攻略、DPS 计算、养成规划 |
+| 哔哩哔哩 BWIKI | [wiki.biligame.com/yh](https://wiki.biligame.com/yh/首页) | 综合百科、角色图鉴、玩法 |
+
+### 官方资讯与社区攻略
+
+| 来源 | 链接 | 适用内容 |
+| --- | --- | --- |
+| 异环官网 | [yh.wanmei.com](https://yh.wanmei.com/main.html?nav=5) | 版本公告、更新说明 |
+| 塔吉多官方社区 | [tajiduo.com](https://www.tajiduo.com/bbs/index.html) | 官方资讯及玩家攻略 |
+| TapTap 异环攻略区 | [taptap.cn](https://www.taptap.cn/app/714119/topic?type=strategy) | 图文攻略、配队、手法 |
+
+### 自动轴开发参考优先级
+
+1. 角色机制与数值优先查异环信息站，用环世全鉴交叉核对。
+2. 配队与输出轴优先查渡鸦攻略站、Prydwen、环世全鉴。
+3. 实战手法参考塔吉多、TapTap 和 B 站实战视频，再按第 4 节用游戏实测验证。
+
+社区 Wiki 属于非官方资料，核对版本、觉醒和装备，避免照搬旧版本攻略。[Fandom](https://neverness-to-everness.fandom.com/)、[nte.hq1.pro](https://nte.hq1.pro/) 和 [everness.info](https://everness.info/zh-Hans) 保留为补充来源。
+
+### 公开页面抽查（2026-12-23）
+
+下表记录单次样本，不能保证其他页面可读。先确认详情页正文包含目标字段，不能凭 HTTP 200、标题或搜索摘要认定提取成功。普通动态页面可在浏览器渲染后核对。遇到访问限制按本文开头的规则停止，改查其他来源。
+
+| 资料样本 | CodeBuddy WebFetch | 本机未登录 Edge |
+| --- | --- | --- |
+| 异环信息站 · [早雾](https://www.ntestation.com/早雾) | 可读分段倍率、点按与长按差异、觉醒 | 入口与详情连接中断 |
+| 渡鸦 · [Exe 黯星队](https://mygamewiki.com/gallery/team-detail.html?id=team-exe-anxing-yiluo) | 可读队员分工、环合和配装，未确认折叠的技能顺序 | 入口与详情连接中断 |
+| Prydwen · [Elyms](https://www.prydwen.gg/neverness-to-everness/characters/elyms) | 可读英文配装、面板建议和分步循环 | 入口返回 403 并要求验证，停止 |
+| 环世全鉴 · [卡厄斯](https://wiki.mysqil.com/characters/kaesi) | 可读倍率、觉醒、配队和材料 | 可读技能倍率 |
+| BWIKI · [早雾](https://wiki.biligame.com/yh/早雾) | 可读技能描述，部分等级表为空 | 可读终结技和被动描述 |
+| 异环官网 · [1.5 公告](https://yh.wanmei.com/news/gamebroad/20261104/264869.html) / [1.6 公告](https://yh.wanmei.com/news/gamebroad/20261216/265608.html) | 可读 1.5 更新及修复项 | 可读 1.6 维护时间和活动说明 |
+| 塔吉多 · [活动日历](https://www.tajiduo.com/bbs/index.html#/post?postId=559868&id=2) / [配队讨论](https://www.tajiduo.com/bbs/index.html#/post?postId=566720) | 入口与日历帖仅有页头 | 渲染后可读日历帖和配队帖评论，区分官方正文与玩家建议 |
+| TapTap · [残虹手法](https://www.taptap.cn/moment/841806661629772580) | 专题页仅有标题等信息，直达帖子可读首轮动作和切人顺序 | 可读攻略导航和帖子正文 |
+
+缺失的倍率不要当作零，缺失的动作顺序不要从队员排列推断。引用具体数值或手法时，重新查目标版本并记录实装前提。
+
+### 角色机制与配装核查
+
+每个角色按版本、技能等级和命座记录以下项目。
 
 - 技能 CD、冷却起算点、能量消耗及回能条件。
 - 增益持续时长、刷新或叠加方式、洞察/领域/反应等触发条件。
@@ -46,7 +89,7 @@ python scripts/fetch_workshop_refs.py --query Zero --dest "$env:TEMP/workshop-ze
 
 ## 3. 图文和视频取样
 
-在 TapTap、小黑盒（HeyBox）、哔哩哔哩（B站）、抖音、NGA 逐平台替换下列检索词, 追加版本、命座或队友名缩小范围。
+在塔吉多、TapTap、小黑盒（HeyBox）、哔哩哔哩（B站）、抖音、NGA 逐平台替换下列检索词, 追加版本、命座或队友名缩小范围。
 
 - `异环 <角色名> 输出手法`
 - `异环 <主C> <辅助> 配队 轴 图文攻略`
