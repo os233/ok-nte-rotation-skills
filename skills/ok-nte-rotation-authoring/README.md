@@ -12,7 +12,7 @@
 
 ## 写轴参考
 
-先按 [research-sources.md](references/research-sources.md) 查工坊、四站 Wiki 和图文/视频教程。用 [fetch_workshop_refs.py](scripts/fetch_workshop_refs.py) 在线列出或下载只读参考文件（Python 3.12 标准库）。在本 Skill 目录执行 `python scripts/fetch_workshop_refs.py --list --query Zero`, 确认范围后将 `--list` 换为 `--dest "$env:TEMP/workshop-zero"`。只做静态审阅, 严禁导入或执行未审查代码。
+按 [research-sources.md](references/research-sources.md) 先查工坊，再按用途查角色机制、配队攻略和实战视频。用 [fetch_workshop_refs.py](scripts/fetch_workshop_refs.py) 在线列出或下载只读参考文件（Python 3.12 标准库）。在本 Skill 目录执行 `python scripts/fetch_workshop_refs.py --list --query Zero`, 确认范围后将 `--list` 换为 `--dest "$env:TEMP/workshop-zero"`。只做静态审阅, 严禁导入或执行未审查代码。
 
 ## classify_plan.py 与 validate_package.py
 
