@@ -5,6 +5,14 @@ description: 建立或检索异环角色档案、读取卡带词条、被动技�
 
 # 采集当前队伍配装
 
+## 首次使用与环境变更
+
+桌面采集或操作前由 Agent 自动用 ok-use 独立解释器检查所需模块。完整桌面环境用 `& $OkUsePython -c "import ok_use.client, PIL.Image"`。缺项先切换到已有工具环境。新环境可用 `uv tool install --with Pillow ok-use`，再按 [ok-use](https://github.com/ok-oldking/ok-use) 说明配置服务。未经授权不安装。检查通过后仍需确认窗口可控。
+
+仅基础截图时只检查 `import ok_use.client`，详情采集和图片复核使用 Pillow。纯图片复核只查 `PIL`。本地 OCR 建档改用项目解释器，运行测轴技能 `workflow.py --project . doctor ocr` 或检查 `cv2`、`numpy`、`onnxocr` 和 `openvino`。缺项按 ok-nte 锁文件恢复，已有匹配 uv.lock 时用 `uv sync --locked`。只查已保存档案无需 OCR 环境。
+
+## 操作范围
+
 只对已授权的游戏窗口使用可见 UI、前台键鼠和截图。采集脚本不切预设、不读内存。建档脚本可选用宿主已有的 OCR 在本地离线读图。
 
 ## 先判断用户意图

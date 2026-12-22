@@ -11,6 +11,16 @@ description: 用于测轴、验轴、显式启动测轴服务、排查切人超�
 
 用户说“继续”“上次哪里慢”“按队伍迭代”时，先查[队伍经验库](../ok-nte-rotation-library/SKILL.md)。先分清历史参考、已安装版、候选父版和回退目标。若暂停实测，只读旧日志，不开服务。用户没有提供 ID 时按本机记录的站点、角色类、版本证据和时间核对，存在多个可能时列出候选。
 
+## 按场景检查依赖
+
+首次实测或环境变更时由 Agent 自动执行对应检查。用实际加载的技能路径，`$flow` 指向本技能的 `scripts/workflow.py`，`$cli` 指向 [MCP 编排技能](https://github.com/os233/ok-use-ok-mcp-orchestration) 的 `scripts/mcp_cli.py`。已有运行优先按 ID 续查。离线 `review` 和日志汇总只需 Python 3.12 标准库及日志。
+
+- 在 ok-nte 根目录用项目解释器执行 `.\.venv\Scripts\python.exe $flow --project . --cli $cli doctor live`，检查宿主关键文件、ok-script、psutil 和 CLI 路径。缺项先确认项目和解释器。按宿主安装说明恢复依赖，有匹配的 uv.lock 时用 `uv sync --locked`。缺编排技能时按其 README 安装完整目录，核对 CLI 支持 start。
+- 窗口交接还需可用的 [ok-use](https://github.com/ok-oldking/ok-use)。使用桌面脚本时用其独立解释器执行 `& $OkUsePython $flow --project . doctor desktop`，检查 ok-use 和 Pillow。新工具环境可用 `uv tool install --with Pillow ok-use`，再按上游说明配置服务。
+- 仅在本地 OCR 建档时用项目解释器执行 `.\.venv\Scripts\python.exe $flow --project . doctor ocr`。桌面和 OCR 检查只查当前解释器，项目参数可用当前目录。
+
+退出码 2 时查看 `missing` 和 `hints`，先尝试已有环境，未经授权不安装。通过只代表模块和文件可发现，仍需核对实际版本、服务、窗口和输入权限。
+
 ## 服务与提交分开
 
 授权启动服务时按[启动与预检](references/workflow.md)使用 `workflow.py start`。它只为新进程传入测轴环境。已有服务返回 `settings_applied=false`，必须核对原设置。常驻自动战斗开启或全站固定队冲突时先处理配置，脚本不会自动修改。只读请求使用 guide 或 review。运行 ID 已存在时按 ID 续查。

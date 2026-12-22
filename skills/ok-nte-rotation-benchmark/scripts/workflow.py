@@ -1,6 +1,7 @@
 """One JSON document per invocation. Only start may launch MCP. Never retries submissions."""
 
 import argparse
+import importlib.util
 import json
 import math
 import os
@@ -282,11 +283,48 @@ def resume(args):
     return {**data, "idle": True, "pid": pid, "run_id": rid}, 0 if data["accepted"] else 4
 
 
+def dependency_report(args):
+    packages = {
+        "live": {"ok": "ok-script", "psutil": "psutil"},
+        "desktop": {"ok_use": "ok-use", "PIL": "Pillow"},
+        "ocr": {
+            "cv2": "opencv-python", "numpy": "numpy",
+            "onnxocr": "onnxocr-ppocrv6", "openvino": "openvino",
+        },
+    }[args.mode]
+    missing = [pkg for name, pkg in packages.items() if not importlib.util.find_spec(name)]
+    hints = []
+    if args.mode == "live":
+        if not args.cli or not args.cli.is_file():
+            missing.append("ok-use-ok-mcp-orchestration")
+            hints.append(
+                "Install https://github.com/os233/ok-use-ok-mcp-orchestration "
+                "and pass --cli <skill>/scripts/mcp_cli.py before doctor."
+            )
+        files = (
+            "src/config.py",
+            "src/tasks/onetime/TracklessRealmTask.py",
+            "src/sound_trigger/SoundCombatContext.py",
+        )
+        if not all((args.project / path).is_file() for path in files):
+            missing.append("ok-nte")
+            hints.append("Set --project to the ok-nte source root.")
+    if args.mode == "desktop" and missing:
+        hints.append("Use ok-use Python. New environment: uv tool install --with Pillow ok-use")
+    elif any(pkg in missing for pkg in packages.values()):
+        hints.append(
+            "Use ok-nte Python. Restore dependencies in the host root with uv sync --locked."
+        )
+    return {"mode": args.mode, "missing": missing, "hints": hints, "submitted": False}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", required=True, type=Path)
     parser.add_argument("--cli", type=Path, help="trusted mcp_cli.py")
     commands = parser.add_subparsers(dest="command", required=True)
+    doctor = commands.add_parser("doctor", help="Check local dependencies without starting MCP")
+    doctor.add_argument("mode", choices=("live", "desktop", "ocr"))
     plan = commands.add_parser("submit", help="online preflight only unless --execute")
     launch = commands.add_parser("start", help="start service only, never submit")
     launch.add_argument(
@@ -309,6 +347,10 @@ def main(argv=None):
     report.add_argument("--rollback-seconds", type=float, default=DEFAULT_ROLLBACK_SECONDS)
     args = parser.parse_args(argv)
     args.project = args.project.resolve()
+    if args.command == "doctor":
+        check = dependency_report(args)
+        print(json.dumps(check, indent=2))
+        return 2 if check["missing"] else 0
     if args.command != "review" and not args.cli:
         parser.error("supply --cli before start, submit or resume")
     try:

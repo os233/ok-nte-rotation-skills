@@ -48,6 +48,24 @@ git clone https://github.com/os233/ok-nte-rotation-skills.git
 - **[ok-use-ok-mcp-orchestration](https://github.com/os233/ok-use-ok-mcp-orchestration)**：用于协调 ok-use 窗口观察与 ok-nte MCP 任务执行，包括实机验收、任务重载、排查 `run` 卡住或领取失败，以及两套工具之间的输入交接。
 - **Python 3.12（`>=3.12,<3.13`）**：离线校验、分类、日志汇总与单元测试均只使用标准库；`inspect_loadout.py` 采集时需要 ok-use，技能详情采集和离线复核还需要 Pillow，`open_team.py` 需要 ok-use 与 Pillow。
 
+### 依赖自检与补齐
+
+克隆后将所需的 `skills/<名称>` 完整目录放到 Agent 的技能目录，保留原名。离线查队、验包和日志复盘无需额外安装桌面或宿主依赖。实机验轴另装上列编排技能。下面以用户级安装为例，在 ok-nte 根目录按场景选用。单独安装编队或角色采集技能时可直接按各自 SKILL.md 检查，无需为了自检安装测轴技能。
+
+```powershell
+$skills = "$HOME/.codex/skills"
+$flow = "$skills/ok-nte-rotation-benchmark/scripts/workflow.py"
+$cli = "$skills/ok-use-ok-mcp-orchestration/scripts/mcp_cli.py"
+.\.venv\Scripts\python.exe $flow --project . --cli $cli doctor live
+.\.venv\Scripts\python.exe $flow --project . doctor ocr
+$desktop = Join-Path (uv tool dir) "ok-use/Scripts/python.exe"
+& $desktop $flow --project . doctor desktop
+```
+
+- `live` 查 ok-nte 源码标记、编排 CLI 路径、ok-script 和 psutil。`ocr` 查 opencv-python、numpy、onnxocr-ppocrv6 和 openvino。缺项目环境时在有匹配 uv.lock 的宿主根目录用 `uv sync --locked`，遵循宿主版本约束。
+- `desktop` 查 ok-use 和 Pillow。新环境可用 `uv tool install --with Pillow ok-use`，再按上游说明配置服务。项目解释器里没有 ok-use 时优先切换到工具解释器。
+- 检查只读，缺项返回 2 并给出 `missing` 和 `hints`。返回 0 只说明文件和模块可发现，不验证运行时兼容性、模型、服务、窗口或权限。实机前仍要按各技能预检。
+
 ## 角色机制参考 Wiki
 
 按[写轴前调研清单](skills/ok-nte-rotation-authoring/references/research-sources.md)先查工坊, 再逐站核对机制并检索社区图文和视频。外部结论一律标为 `UNVERIFIED`, 核对宿主输入语义后用单变量实机 A/B 验证。

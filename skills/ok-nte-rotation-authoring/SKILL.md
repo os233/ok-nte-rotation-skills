@@ -5,6 +5,10 @@ description: 批量查询异环角色主动与被动技能、各技能不同等�
 
 # ok-nte 轮转开发
 
+## 按需依赖
+
+静态验包与分类只需 Python 3.12 标准库，公开检索另需网络或本地缓存。按队号查历史时使用 ok-nte-rotation-library，实装采集用 ok-nte-inspect-loadout，实测才需要 ok-nte-rotation-benchmark 和编排环境。缺配套技能时从[轮转库](https://github.com/os233/ok-nte-rotation-skills)安装对应完整目录，静态任务可独立完成。
+
 ## 从需求开始
 
 依赖实装的写轴请求先查[本地角色档案](../ok-nte-inspect-loadout/profile.md)，确认阵容、形态与时效。只用逐图确认的字段约束机制和等级，实战命中、动画与切人窗口另验。

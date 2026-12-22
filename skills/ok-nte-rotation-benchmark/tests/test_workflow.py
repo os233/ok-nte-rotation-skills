@@ -38,6 +38,33 @@ class Workflow(unittest.TestCase):
             "connection": {"pid": 4},
         }
 
+    def test_doctor_isolates_interpreters(self):
+        for mode, modules, missing in (
+            ("desktop", {"ok_use"}, ["Pillow"]),
+            ("desktop", {"ok_use", "PIL"}, []),
+            ("ocr", {"cv2", "numpy", "openvino"}, ["onnxocr-ppocrv6"]),
+        ):
+            with (
+                patch("importlib.util.find_spec", side_effect=modules.__contains__),
+                patch.object(wf, "mcp") as call,
+                redirect_stdout(io.StringIO()) as out,
+            ):
+                rc = wf.main(["--project", str(self.root), "doctor", mode])
+            self.assertEqual(rc, 2 if missing else 0)
+            self.assertEqual(json.loads(out.getvalue())["missing"], missing)
+            call.assert_not_called()
+
+    def test_live_doctor_reports_missing_cli_and_host(self):
+        with redirect_stdout(io.StringIO()) as out, patch.object(wf, "mcp") as call:
+            rc = wf.main(["--project", str(self.root), "--cli", str(self.root / "absent"),
+                          "doctor", "live"])
+        self.assertEqual(rc, 2)
+        data = json.loads(out.getvalue())
+        self.assertIn("ok-use-ok-mcp-orchestration", data["missing"])
+        self.assertIn("ok-nte", data["missing"])
+        self.assertTrue(data["hints"])
+        call.assert_not_called()
+
     def run_data(self, name="one", **overrides):
         folder = self.root / "logs/mcp" / name
         folder.mkdir(parents=True, exist_ok=True)

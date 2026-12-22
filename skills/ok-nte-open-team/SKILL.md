@@ -5,6 +5,12 @@ description: Use ok-use to open the in-game team (编队) screen in 异环/NTE, 
 
 # 大世界编队
 
+## 首次使用与环境变更
+
+桌面采集或操作前由 Agent 自动用 ok-use 独立解释器检查所需模块。完整桌面环境用 `& $OkUsePython -c "import ok_use.client, PIL.Image"`。缺项先切换到已有工具环境。新环境可用 `uv tool install --with Pillow ok-use`，再按 [ok-use](https://github.com/ok-oldking/ok-use) 说明配置服务。未经授权不安装。检查通过后仍需确认窗口可控。
+
+## 操作范围
+
 若与 MCP 共用窗口, 按 [ok-use-ok-mcp-orchestration](https://github.com/os233/ok-use-ok-mcp-orchestration) 串行交接。确认相关任务终态并通过 `assert-idle --check-mcp`（已知 ID 时加 `--run-id $run`）后才接管。排队、运行、停止中或状态未知时禁止输入和抢焦点。
 
 只在用户授权的可控窗口上操作。确认当前是大世界或编队页，战斗、副本或其他菜单中先停止并报告，未经授权不得退出挑战。`$OkUsePython` 指向已安装 [ok-use](https://github.com/ok-oldking/ok-use) 与 Pillow 的解释器，替换 `<skill-dir>` 为 [ok-nte-rotation-skills](https://github.com/os233/ok-nte-rotation-skills) 中的 `skills/ok-nte-open-team` 目录或其安装目录。
