@@ -39,6 +39,65 @@ class InspectLoadout(unittest.TestCase):
         self.enterContext(patch("sys.stderr", new=io.StringIO()))
         self.stdout = self.enterContext(patch("sys.stdout", new=io.StringIO()))
 
+    def test_awakening_glow_is_not_selection(self):
+        class Patch:
+            width = height = 56
+
+            def __init__(self, red):
+                self.red = red
+
+            def load(self):
+                return self
+
+            def __getitem__(self, point):
+                return self.red, 55, 104
+
+        frame = Mock()
+        frame.crop.side_effect = [Patch(185), Patch(240)] + [Patch(178)] * 4
+        self.assertEqual(script.selected_effect(frame), 2)
+        frame.crop.side_effect = [Patch(235)] * 6
+        with self.assertRaises(RuntimeError):
+            script.selected_effect(frame)
+
+    def test_awakening_requires_dominant_ring(self):
+        with patch.object(script, "pink_count", side_effect=[210, 500, 0, 0, 0, 0]):
+            self.assertEqual(script.selected_effect(Mock()), 2)
+        with patch.object(script, "pink_count", side_effect=[390, 500, 0, 0, 0, 0]):
+            with self.assertRaises(RuntimeError):
+                script.selected_effect(Mock())
+
+    def test_arc_detail_requires_a_narrow_scrollbar(self):
+        frame = Mock()
+        gray = frame.convert.return_value
+        for start, end, expected in [(325, 424, "top"), (376, 475, "bottom"), (325, 326, None)]:
+            gray.getpixel.side_effect = lambda point, a=start, b=end: (
+                168 if point[0] == 1006 and a <= point[1] <= b else 20
+            )
+            self.assertEqual(script.arc_position(frame), expected)
+        gray.getpixel.side_effect = lambda point: 178
+        self.assertIsNone(script.arc_position(frame))
+        self.assertTrue(
+            script.parse_args(self.args + ["--tabs", "info,arc", "--auto-scroll"]).arc_detail
+        )
+
+    def test_full_height_bar_does_not_stop_halfway(self):
+        frame = Mock()
+        frame.getpixel.side_effect = lambda point: 255 if 221 <= point[1] <= 435 else 0
+        self.assertEqual(script.scroll_position(frame, 530), "middle")
+        frame.getpixel.side_effect = lambda point: 255 if 315 <= point[1] <= 530 else 0
+        self.assertEqual(script.scroll_position(frame, 530), "bottom")
+
+    def test_empty_skill_icon_is_skipped(self):
+        frame = Mock()
+        frame.convert.return_value.crop.return_value.getextrema.side_effect = [
+            (10, 96),
+            (10, 255),
+            (10, 57),
+            (10, 245),
+            (10, 245),
+        ]
+        self.assertEqual(script.inactive_icons(frame), ["trait_1", "city_2"])
+
     def test_scrollbar_positions(self):
         frame = Mock()
         for start, end, expected in [
@@ -68,6 +127,26 @@ class InspectLoadout(unittest.TestCase):
             self.assertEqual(script.main(self.args + ["--slots", "1", "--panels"]), 1)
         self.assertEqual(self.ok.click.call_count, 2)
         self.assertFalse((self.out / "manifest.json").exists())
+
+    def test_transient_windows_manifest_lock(self):
+        replace = Path.replace
+        locked = PermissionError()
+        locked.winerror = 5
+
+        def temporary_lock(path, dest):
+            if not dest.exists() and not getattr(temporary_lock, "retried", False):
+                temporary_lock.retried = True
+                raise locked
+            return replace(path, dest)
+
+        with (
+            patch.object(Path, "replace", temporary_lock),
+            patch.object(script, "skill_frame", return_value=(None, "top")),
+        ):
+            self.assertEqual(
+                script.main(self.args + ["--slots", "1", "--tabs", "skills", "--skill", "e"]), 0
+            )
+        self.assertEqual(len(json.loads((self.out / "manifest.json").read_text())), 3)
 
     def test_skill_pages(self):
         args = self.args + ["--slots", "1", "--tabs", "skills", "--skill", "e", "--scrolls", "1"]

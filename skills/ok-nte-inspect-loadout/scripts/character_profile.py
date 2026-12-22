@@ -22,7 +22,7 @@ DETAILS = {
     "modules": 8,
 }
 TAG = re.compile(
-    r"(?:skills_(a|e|q|support)_(description|attributes)_\d+|(attributes|bonus|trait|city|passive|node|effect|cartridge|modules)_(\d+)(?:_\d+)?)"
+    r"(?:skills_(a|e|q|support)_(description|attributes)_\d+|(arc|attributes|bonus|trait|city|passive|node|effect|cartridge|modules)_(\d+)(?:_\d+)?)"
 )
 
 
@@ -54,7 +54,8 @@ def cached_reader(folder):
     def read(path, active):
         nonlocal reader
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        cache = folder / f"v1-{path.stem}-{digest}.json"
+        version = "v2" if active else "v1"
+        cache = folder / f"{version}-{path.stem}-{digest}.json"
         if cache.is_file():
             lines = json.loads(cache.read_text("utf8"))
             if not isinstance(lines, list) or not all(
@@ -92,7 +93,10 @@ def local_reader():
             raise ValueError(f"invalid frame {path.name}")
         group = path.stem.split("_")[1]
         if active:
-            x, y, w, h = 755, 55, 1089, 310
+            footer = cv2.resize(img, (1100, 619))[551:588, 780:1050]
+            b, g, r = cv2.split(footer)
+            full = np.count_nonzero((r < 80) & (g > 130) & (b > 130)) > 220
+            x, y, w, h = 755, 55, 1089, 535 if full else 310
         elif group in {"city", "trait", "passive", "node", "effect"}:
             x, y, w, h = 756, 57, 1090, 593 if group in {"trait", "city", "passive"} else 543
         elif group in {"cartridge", "modules"}:
@@ -159,8 +163,12 @@ def build(folder, slot, character, read):
         key: {"description": [], "attributes": [], "names": [], "levels": []} for key in ACTIVE
     }
     review = []
+    inactive = []
     for row, path in read_pages(folder, slot):
         tag = row["tab"]
+        if tag == "skills":
+            inactive = row.get("inactive_icons", [])
+            review.extend(inactive)
         match = TAG.fullmatch(tag)
         active = match and match[1]
         lines = read(path, bool(active))
@@ -168,6 +176,10 @@ def build(folder, slot, character, read):
             character + "装备中" in line["text"].replace(" ", "") for line in lines
         ):
             review.append(tag)
+        if tag.startswith("arc_"):
+            lines = [line for line in lines if 316 <= line["y"] <= 485]
+            if row.get("stop") in ("unconfirmed", "limit"):
+                review.append(tag)
         if tag.startswith("node_"):
             lines = [line for line in lines if line["y"] < 105]
             if not any(tag.split("_")[1] + "级觉醒" in line["text"] for line in lines):
@@ -209,7 +221,7 @@ def build(folder, slot, character, read):
                     skill["levels"].append(int(level[1]))
         else:
             group = f"{match[3]}_{match[4]}" if match else tag
-            groups.setdefault(group, []).append(tag)
+            groups.setdefault("arc" if tag.startswith("arc_") else group, []).append(tag)
     missing = [key for key, tags in groups.items() if not tags]
     for key, skill in skills.items():
         for section in ("description", "attributes"):
@@ -295,6 +307,7 @@ def build(folder, slot, character, read):
         "drive_bonus": attributes(pages, "drive"),
         "details": details,
         "missing": missing,
+        "inactive_icons": inactive,
         "review": list(dict.fromkeys(review)),
         "groups": groups,
         "skills": skills,

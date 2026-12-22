@@ -180,6 +180,8 @@ class ProfileTests(unittest.TestCase):
     def test_full_plan(self):
         args = capture.parse_args(["--full", "--out", "sample", "--slots", "1"])
         self.assertTrue(args.auto_scroll)
+        self.assertEqual(args.page_limit, 24)
+        self.assertEqual(capture.parse_args(["--out", "sample"]).page_limit, 14)
         self.assertEqual(args.skill, list(capture.SKILLS))
         self.assertCountEqual(args.tabs, list(capture.TABS))
         self.assertEqual(capture.main(["--out", "sample", "--panels", "--plan"]), 0)

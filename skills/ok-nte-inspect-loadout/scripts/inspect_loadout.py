@@ -82,9 +82,12 @@ def check_node(frame, x, y):
 
 
 def selected_effect(frame):
-    scores = [pink_count(frame.crop((x - 28, y - 28, x + 28, y + 28))) for x, y in EFFECTS]
-    if max(scores) < 65 or sum(score >= 65 for score in scores) != 1:
-        raise RuntimeError("Unconfirmed awakening effect")
+    scores = [
+        pink_count(frame.crop((x - 28, y - 28, x + 28, y + 28)), min_red=220) for x, y in EFFECTS
+    ]
+    first, second = sorted(scores, reverse=True)[:2]
+    if first < 180 or second > first * 0.55:
+        raise RuntimeError(f"Unconfirmed awakening effect: {scores}")
     return scores.index(max(scores)) + 1
 
 
@@ -103,7 +106,7 @@ def parse_args(argv):
     paging = parser.add_mutually_exclusive_group()
     paging.add_argument("--scrolls", type=int, choices=range(9), default=0)
     paging.add_argument("--auto-scroll", action="store_true", help="Stop after two repeated views")
-    parser.add_argument("--page-limit", type=int, choices=range(3, 25), default=14, metavar="N")
+    parser.add_argument("--page-limit", type=int, choices=range(3, 25), metavar="N")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--plan", action="store_true", help="Show limits without connecting")
     mode.add_argument("--audit", action="store_true", help="Read skill screenshots, no input")
@@ -112,6 +115,8 @@ def parse_args(argv):
     parser.add_argument("--keep-open", action="store_true")
     parser.add_argument("--already-open", action="store_true")
     args = parser.parse_args(argv)
+    if args.page_limit is None:
+        args.page_limit = 24 if args.full else 14
     if args.full or args.panels:
         if (args.full and args.panels) or args.tabs or args.skill or args.scrolls or args.audit:
             parser.error("use --full or --panels alone, audit active skills separately")
@@ -152,8 +157,11 @@ def parse_args(argv):
             parser.error("skill detail requires --save-max-size >= 1100")
     if args.skill and not args.full and args.tabs != ["skills"]:
         parser.error("--skill requires --tabs skills")
-    if (args.scrolls or args.auto_scroll) and not args.skill:
-        parser.error("scrolling requires --skill")
+    args.arc_detail = args.auto_scroll and args.tabs in (["arc"], ["info", "arc"])
+    if (args.scrolls or args.auto_scroll) and not (args.skill or args.arc_detail):
+        parser.error("scrolling requires --skill or --tabs arc --auto-scroll")
+    if args.arc_detail and args.save_max_size < 1100:
+        parser.error("arc detail requires --save-max-size >= 1100")
     if not math.isfinite(args.delay) or args.delay <= 0:
         parser.error("--delay must be finite and positive")
     if args.save_max_size <= 0:
@@ -187,13 +195,52 @@ def page_count(args):
     return args.page_limit if args.auto_scroll else 1 + args.scrolls
 
 
-def scroll_position(frame):
-    thumb = [y for y in range(170, 304) if frame.getpixel((1073, y)) > 155]
+def max_level(frame):
+    rgb = frame.load()
+    return (
+        sum(
+            1
+            for x in range(780, 1050)
+            for y in range(551, 588)
+            for r, g, b in (rgb[x, y],)
+            if r < 80 and g > 130 and b > 130
+        )
+        > 220
+    )
+
+
+def inactive_icons(frame):
+    gray = frame.convert("L")
+    return [
+        key
+        for key, (x, y) in PANELS["skills"].items()
+        if gray.crop((x - 16, y - 14, x + 16, y + 14)).getextrema()[1] < 120
+    ]
+
+
+def arc_position(frame):
+    gray = frame.convert("L")
+    thumb = [
+        y
+        for y in range(325, 478)
+        if gray.getpixel((1006, y)) > 135
+        and gray.getpixel((1002, y)) < 100
+        and gray.getpixel((1009, y)) < 100
+    ]
+    if len(thumb) < 12 or thumb[-1] - thumb[0] + 1 > len(thumb) + 2:
+        return None
+    if thumb[0] <= 327:
+        return "top"
+    return "bottom" if thumb[-1] >= 473 else "middle"
+
+
+def scroll_position(frame, bottom=303):
+    thumb = [y for y in range(170, bottom + 1) if frame.getpixel((1073, y)) > 155]
     if len(thumb) < 8 or thumb[-1] - thumb[0] + 1 != len(thumb):
         return "unknown"
     if thumb[0] <= 172:
-        return "top" if thumb[-1] < 301 else "unknown"
-    return "bottom" if thumb[-1] >= 301 else "middle"
+        return "top" if thumb[-1] < bottom - 2 else "unknown"
+    return "bottom" if thumb[-1] >= bottom - 2 else "middle"
 
 
 def skill_frame(path, key=None, section=None):
@@ -229,7 +276,8 @@ def skill_frame(path, key=None, section=None):
         if selected < 150 or other > 85:
             raise RuntimeError(f"Skill {key} {section} not confirmed")
     gray = frame.convert("L")
-    return gray.crop((765, 161, 1060, 308)), scroll_position(gray)
+    bottom = 530 if max_level(frame) else 303
+    return gray.crop((765, 161, 1060, bottom + 5)), scroll_position(gray, bottom)
 
 
 def same_view(previous, current):
@@ -246,14 +294,14 @@ def panel_unchanged(previous, current, effect):
     return sum(ImageChops.difference(previous, current).histogram()[50:]) < 900
 
 
-def pink_count(image):
+def pink_count(image, min_red=150):
     rgb = image.load()
     return sum(
         1
         for x in range(image.width)
         for y in range(image.height)
         for r, g, b in (rgb[x, y],)
-        if r > 150 and g < 112 and b > 63 and r - g > 93
+        if r > min_red and g < 112 and b > 63 and r - g > 93
     )
 
 
@@ -271,7 +319,7 @@ def capture(ok, args):
     options = {"window": hwnd, "mode": "foreground", "keep_focus": True}
     args.out.mkdir(parents=True, exist_ok=True)
     records = []
-    extended = args.full or args.panels
+    extended = args.full or args.panels or args.arc_detail
 
     def prepare_input():
         frame = ok.screenshot(window=hwnd, max_size=1100)
@@ -288,7 +336,14 @@ def capture(ok, args):
         tmp = args.out / "manifest.partial" if args.skill or extended else dest
         tmp.write_text(json.dumps(records, indent=2) + "\n", encoding="utf8")
         if tmp != dest:
-            tmp.replace(dest)
+            for attempt in range(6):
+                try:
+                    tmp.replace(dest)
+                    break
+                except PermissionError as exc:
+                    if getattr(exc, "winerror", None) not in (5, 32) or attempt == 5:
+                        raise
+                    time.sleep(0.1)
 
     def scroll(direction, amount):
         prepare_input()
@@ -383,6 +438,20 @@ def capture(ok, args):
             with Image.open(path) as im:
                 return im.convert("RGB")
 
+    def confirmed_effect(slot, expected=None):
+        for attempt in range(4):
+            frame = current()
+            try:
+                active = selected_effect(frame)
+                if expected is not None and expected != active:
+                    raise RuntimeError(f"Expected effect {expected}, got {active}")
+                return frame, active
+            except RuntimeError:
+                if attempt == 3:
+                    frame.save(args.out / f"review_effect_{slot}_{expected or 0}.png")
+                    raise
+                time.sleep(0.25)
+
     def paged_panel(slot, name, effect=None):
         previous = None
         for page in range(args.page_limit):
@@ -395,9 +464,7 @@ def capture(ok, args):
                 **options,
             )
             time.sleep(args.delay)
-            frame = current()
-            if effect and selected_effect(frame) != effect:
-                raise RuntimeError("Awakening preview changed")
+            frame = confirmed_effect(slot, effect)[0] if effect else current()
             box = (790, 320, 1072, 414) if effect else (210, 90, 430, 530)
             view = frame.convert("L").crop(box)
             if previous is not None and panel_unchanged(previous, view, effect):
@@ -412,10 +479,9 @@ def capture(ok, args):
 
     def effect_pages(slot):
         for n, (x, y) in enumerate(EFFECTS, 1):
-            if selected_effect(current()) != n:
+            if confirmed_effect(slot)[1] != n:
                 click(x, y)
-            if selected_effect(current()) != n:
-                raise RuntimeError(f"Effect {n} preview not selected")
+                confirmed_effect(slot, n)
             paged_panel(slot, f"effect_{n}", n)
 
     def equipment(slot):
@@ -452,12 +518,40 @@ def capture(ok, args):
         time.sleep(args.delay)
         check_tab(current(), "drive")
 
+    def arc_pages(slot):
+        position = arc_position(current())
+        if not position:
+            return
+        if position != "top":
+            raise RuntimeError("Arc effect first page not confirmed")
+        for page in range(1, args.page_limit):
+            prepare_input()
+            ok.scroll(x=895, y=391, direction="down", amount=3, **options)
+            time.sleep(args.delay)
+            frame = current()
+            check_tab(frame, "arc")
+            position = arc_position(frame)
+            save(slot, f"arc_{page}")
+            records[-1]["position"] = position
+            checkpoint()
+            if position in ("bottom", None):
+                records[-1]["stop"] = position or "unconfirmed"
+                break
+        else:
+            records[-1]["stop"] = "limit"
+        checkpoint()
+
     def panels(slot, tab):
         from PIL import ImageChops, ImageStat
 
         for name, (x, y) in PANELS.get(tab, {}).items():
             before = current()
             check_tab(before, tab)
+            if tab == "skills" and name in inactive_icons(before):
+                overview = next(row for row in reversed(records) if row["tab"] == "skills")
+                overview.setdefault("inactive_icons", []).append(name)
+                checkpoint()
+                continue
             click(x, y)
             after = current()
             delta = ImageChops.difference(before, after).convert("L")
@@ -498,7 +592,10 @@ def capture(ok, args):
                     for key in args.skill or ():
                         detail(slot, key)
                 if extended:
-                    panels(slot, tab)
+                    if tab == "arc":
+                        arc_pages(slot)
+                    if not args.arc_detail:
+                        panels(slot, tab)
                     if tab == "drive":
                         equipment(slot)
         checkpoint()
@@ -569,6 +666,8 @@ def main(argv=None):
     args = parse_args(argv)
     if args.plan:
         limit = len(args.slots) * (len(args.tabs) + 2 * len(args.skill or []) * page_count(args))
+        if args.full or args.panels or args.arc_detail:
+            limit += len(args.slots) * (args.page_limit - 1)
         if args.full or args.panels:
             limit += len(args.slots) * (
                 sum(len(items) for items in PANELS.values())
@@ -595,7 +694,7 @@ def main(argv=None):
             report = audit(args)
             print(json.dumps(report, indent=2))
             return 3 if report["needs_review"] else 0
-        if args.skill or args.panels:
+        if args.skill or args.panels or args.arc_detail:
             import PIL.Image  # noqa: F401
         from ok_use.client import connect
 
