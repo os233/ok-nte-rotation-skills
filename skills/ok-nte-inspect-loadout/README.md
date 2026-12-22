@@ -12,3 +12,5 @@ python scripts/inspect_loadout.py --out ./detail --slots 1,2 --tabs info,arc,dri
 离线 mock 测试只需 Python 3.12 标准库，在本目录执行 `python -m unittest discover -s tests -v`。
 
 用 `--tabs skills --skill all --auto-scroll` 批量采集四项技能。先加 `--plan` 预览，采完加 `--audit` 离线复核。详情采集及复核需要 Pillow。详见[技能页操作](SKILL.md)。
+
+[全页采集与离线档案](profile.md)支持 `--full`、`--panels`、本地 OCR、证据复核和检索。建档脚本不用游戏输入。

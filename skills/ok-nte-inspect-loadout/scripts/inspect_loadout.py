@@ -14,13 +14,91 @@ TABS = {"info": 145, "arc": 197, "drive": 250, "awakening": 300, "skills": 353}
 SKILLS = {"a": (560, 275), "e": (664, 275), "q": (767, 275), "support": (570, 454)}
 
 
+PANELS = {
+    "info": {"attributes_1": (865, 442)},
+    "drive": {"bonus_1": (857, 274)},
+    "skills": {
+        "trait_1": (451, 220),
+        "city_1": (322, 316),
+        "city_2": (394, 322),
+        "passive_1": (643, 442),
+        "passive_2": (700, 440),
+    },
+    "awakening": {
+        "node_1": (418, 136),
+        "node_2": (326, 165),
+        "node_3": (261, 241),
+        "node_4": (238, 333),
+        "node_5": (275, 421),
+        "node_6": (347, 489),
+    },
+}
+
+
+EFFECTS = [(x, y) for y in (180, 238) for x in (846, 933, 1020)]
+
+
+def check_gear_tab(frame, modules=False):
+    from PIL import ImageStat
+
+    gray = frame.convert("L")
+    left = ImageStat.Stat(gray.crop((60, 126, 95, 137))).mean[0]
+    right = ImageStat.Stat(gray.crop((205, 125, 224, 134))).mean[0]
+    selected, other = (right, left) if modules else (left, right)
+    if selected < 120 or other > 90:
+        raise RuntimeError("Equipment browser tab not confirmed")
+
+
+MODULE_CELLS = [(x, y) for y in (183, 263) for x in (54, 126, 198, 270)]
+
+
+def owned_module(frame, reference, x, y):
+    from PIL import ImageChops, ImageStat
+
+    for dx in range(25, 29):
+        for dy in range(-21, -18):
+            badge = frame.crop((x + dx - 7, y + dy - 7, x + dx + 7, y + dy + 7))
+            if sum(ImageStat.Stat(ImageChops.difference(badge, reference)).mean) < 90:
+                return True
+    return False
+
+
+def module_selected(frame, x, y):
+    return pink_count(frame.crop((x - 34, y - 33, x + 34, y + 33))) >= 140
+
+
+def check_node(frame, x, y):
+    pixels = frame.load()
+    x -= 171
+    selected = sum(
+        1
+        for i in range(x - 27, x + 27)
+        for j in range(y - 27, y + 27)
+        for r, g, b in (pixels[i, j],)
+        if r > 180 and g > 170 and b < 115
+    )
+    if selected < 120:
+        raise RuntimeError("Awakening node highlight not confirmed")
+
+
+def selected_effect(frame):
+    scores = [pink_count(frame.crop((x - 28, y - 28, x + 28, y + 28))) for x, y in EFFECTS]
+    if max(scores) < 65 or sum(score >= 65 for score in scores) != 1:
+        raise RuntimeError("Unconfirmed awakening effect")
+    return scores.index(max(scores)) + 1
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--window", default="异环")
     parser.add_argument("--hwnd", type=int)
     parser.add_argument("--slots", default="1,2,3,4")
-    parser.add_argument("--tabs", default="arc,drive")
+    parser.add_argument("--tabs")
+    parser.add_argument(
+        "--full", action="store_true", help="Overview, details and all active skills"
+    )
+    parser.add_argument("--panels", action="store_true", help="Overview and extended panels only")
     parser.add_argument("--skill", help="a,e,q,support or all")
     paging = parser.add_mutually_exclusive_group()
     paging.add_argument("--scrolls", type=int, choices=range(9), default=0)
@@ -34,6 +112,17 @@ def parse_args(argv):
     parser.add_argument("--keep-open", action="store_true")
     parser.add_argument("--already-open", action="store_true")
     args = parser.parse_args(argv)
+    if args.full or args.panels:
+        if (args.full and args.panels) or args.tabs or args.skill or args.scrolls or args.audit:
+            parser.error("use --full or --panels alone, audit active skills separately")
+        args.tabs = "info,arc,skills,awakening,drive"
+        if args.save_max_size < 1100:
+            parser.error("panel capture requires --save-max-size >= 1100")
+        if args.full:
+            args.skill = "all"
+            args.auto_scroll = True
+    if args.tabs is None:
+        args.tabs = "arc,drive"
     for name, choices in (("slots", SLOTS), ("tabs", TABS)):
         items = [item.strip() for item in getattr(args, name).split(",")]
         if len(set(items)) != len(items) or not set(items).issubset(choices):
@@ -61,7 +150,7 @@ def parse_args(argv):
             parser.error("choose unique a,e,q,support or all")
         if args.save_max_size < 1100:
             parser.error("skill detail requires --save-max-size >= 1100")
-    if args.skill and args.tabs != ["skills"]:
+    if args.skill and not args.full and args.tabs != ["skills"]:
         parser.error("--skill requires --tabs skills")
     if (args.scrolls or args.auto_scroll) and not args.skill:
         parser.error("scrolling requires --skill")
@@ -130,11 +219,7 @@ def skill_frame(path, key=None, section=None):
     x, y = SKILLS[key]
     x -= 143
     pixels = frame.crop((x - 40, y - 40, x + 40, y + 40)).resize((40, 40))
-    pink = sum(
-        1
-        for r, g, b in (pixels.getpixel((u, v)) for u in range(40) for v in range(40))
-        if r > 150 and g < 112 and b > 63 and r - g > 93
-    )
+    pink = pink_count(pixels)
     if pink < 86:
         raise RuntimeError(f"Skill {key} selection not confirmed")
     left = light((779, 133, 803, 146))
@@ -153,11 +238,40 @@ def same_view(previous, current):
     return sum(ImageChops.difference(previous, current).histogram()[50:]) < 30
 
 
+def panel_unchanged(previous, current, effect):
+    if effect:
+        return same_view(previous, current)
+    from PIL import ImageChops
+
+    return sum(ImageChops.difference(previous, current).histogram()[50:]) < 900
+
+
+def pink_count(image):
+    rgb = image.load()
+    return sum(
+        1
+        for x in range(image.width)
+        for y in range(image.height)
+        for r, g, b in (rgb[x, y],)
+        if r > 150 and g < 112 and b > 63 and r - g > 93
+    )
+
+
+def check_tab(frame, tab):
+    def count(y):
+        return pink_count(frame.crop((8, y - 25, 95, y + 25)))
+
+    scores = {k: count(y) for k, y in TABS.items()}
+    if scores[tab] < 24 or scores[tab] != max(scores.values()):
+        raise RuntimeError(f"Page not confirmed: {tab}")
+
+
 def capture(ok, args):
     hwnd = select_window(ok.list_windows()["windows"], args)
     options = {"window": hwnd, "mode": "foreground", "keep_focus": True}
     args.out.mkdir(parents=True, exist_ok=True)
     records = []
+    extended = args.full or args.panels
 
     def prepare_input():
         frame = ok.screenshot(window=hwnd, max_size=1100)
@@ -171,9 +285,9 @@ def capture(ok, args):
 
     def checkpoint():
         dest = args.out / "manifest.json"
-        tmp = args.out / "manifest.partial" if args.skill else dest
+        tmp = args.out / "manifest.partial" if args.skill or extended else dest
         tmp.write_text(json.dumps(records, indent=2) + "\n", encoding="utf8")
-        if args.skill:
+        if tmp != dest:
             tmp.replace(dest)
 
     def scroll(direction, amount):
@@ -189,6 +303,15 @@ def capture(ok, args):
             path = args.out / filename
             shot = ok.screenshot(window=hwnd, max_size=args.save_max_size, path=str(path))
             width, height = shot["image_size"]
+            if extended and key is None:
+                if tab in TABS:
+                    from PIL import Image
+
+                    with Image.open(path) as image:
+                        check_tab(image.convert("RGB").resize((1100, 619)), tab)
+                    if tab == "skills":
+                        skill_frame(path)
+                break
             if not args.skill:
                 break
             checked = skill_frame(path, key, section)
@@ -249,7 +372,114 @@ def capture(ok, args):
         click(1050, 35)
         verify()
 
-    if args.skill and any(args.out.iterdir()):
+    def current():
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "frame.png"
+            shot = ok.screenshot(window=hwnd, max_size=1100, path=str(path))
+            if shot["image_size"] != [1100, 619] or shot["real_size"] != [1920, 1080]:
+                raise RuntimeError("Window changed during capture")
+            with Image.open(path) as im:
+                return im.convert("RGB")
+
+    def paged_panel(slot, name, effect=None):
+        previous = None
+        for page in range(args.page_limit):
+            prepare_input()
+            ok.scroll(
+                x=952 if effect else 795,
+                y=363,
+                direction="down" if page else "up",
+                amount=4 if page else 20,
+                **options,
+            )
+            time.sleep(args.delay)
+            frame = current()
+            if effect and selected_effect(frame) != effect:
+                raise RuntimeError("Awakening preview changed")
+            box = (790, 320, 1072, 414) if effect else (210, 90, 430, 530)
+            view = frame.convert("L").crop(box)
+            if previous is not None and panel_unchanged(previous, view, effect):
+                records[-1]["stop"] = "unchanged"
+                break
+            save(slot, f"{name}_{page}")
+            checkpoint()
+            previous = view
+        else:
+            records[-1]["stop"] = "limit"
+        checkpoint()
+
+    def effect_pages(slot):
+        for n, (x, y) in enumerate(EFFECTS, 1):
+            if selected_effect(current()) != n:
+                click(x, y)
+            if selected_effect(current()) != n:
+                raise RuntimeError(f"Effect {n} preview not selected")
+            paged_panel(slot, f"effect_{n}", n)
+
+    def equipment(slot):
+        from PIL import ImageStat
+
+        frame = current()
+        check_tab(frame, "drive")
+        gray = frame.convert("L")
+        if ImageStat.Stat(gray.crop((865, 562, 911, 577))).mean[0] < 165:
+            raise RuntimeError("Equipment browser button not confirmed")
+        click(930, 568)
+        card = current()
+        check_gear_tab(card)
+        reference = card.crop((73, 156, 87, 170))
+        if module_selected(card, 54, 183) and max(ImageStat.Stat(reference).stddev) > 25:
+            save(slot, "cartridge_1")
+            checkpoint()
+            click(226, 132)
+            for n, (x, y) in enumerate(MODULE_CELLS, 1):
+                frame = current()
+                check_gear_tab(frame, True)
+                if not owned_module(frame, reference, x, y):
+                    continue
+                if not module_selected(frame, x, y):
+                    click(x, y)
+                    frame = current()
+                    check_gear_tab(frame, True)
+                if not module_selected(frame, x, y) or not owned_module(frame, reference, x, y):
+                    raise RuntimeError("Drive module selection changed")
+                save(slot, f"modules_{n}")
+                checkpoint()
+        prepare_input()
+        ok.key(keys="esc", **options)
+        time.sleep(args.delay)
+        check_tab(current(), "drive")
+
+    def panels(slot, tab):
+        from PIL import ImageChops, ImageStat
+
+        for name, (x, y) in PANELS.get(tab, {}).items():
+            before = current()
+            check_tab(before, tab)
+            click(x, y)
+            after = current()
+            delta = ImageChops.difference(before, after).convert("L")
+            if ImageStat.Stat(delta.crop((720, 62, 1000, 486))).mean[0] < 10:
+                raise RuntimeError(f"No panel change for {name}")
+            if tab == "awakening":
+                check_node(after, x, y)
+            if tab == "skills":
+                region = after.crop((x - 181, y - 39, x - 105, y + 39))
+                if pink_count(region) < 90:
+                    raise RuntimeError(f"Unconfirmed passive or trait: {name}")
+            if name in ("attributes_1", "bonus_1"):
+                paged_panel(slot, name)
+            else:
+                save(slot, name)
+                checkpoint()
+            if name == "node_1":
+                effect_pages(slot)
+            click(1050, 35)
+            check_tab(current(), tab)
+
+    if (extended or args.skill) and any(args.out.iterdir()):
         raise RuntimeError("Use an empty directory for skill evidence")
     if not args.already_open:
         prepare_input()
@@ -262,8 +492,15 @@ def capture(ok, args):
             for tab in args.tabs:
                 click(55, TABS[tab])
                 save(slot, tab)
-                for key in args.skill or ():
-                    detail(slot, key)
+                if extended:
+                    checkpoint()
+                if tab == "skills":
+                    for key in args.skill or ():
+                        detail(slot, key)
+                if extended:
+                    panels(slot, tab)
+                    if tab == "drive":
+                        equipment(slot)
         checkpoint()
     finally:
         if not args.keep_open:
@@ -332,9 +569,18 @@ def main(argv=None):
     args = parse_args(argv)
     if args.plan:
         limit = len(args.slots) * (len(args.tabs) + 2 * len(args.skill or []) * page_count(args))
+        if args.full or args.panels:
+            limit += len(args.slots) * (
+                sum(len(items) for items in PANELS.values())
+                + len(EFFECTS) * args.page_limit
+                + 2 * args.page_limit
+                + len(MODULE_CELLS)
+                - 1
+            )
         print(
             json.dumps(
                 {
+                    "panels": list(PANELS) if args.full or args.panels else [],
                     "slots": args.slots,
                     "tabs": args.tabs,
                     "skills": args.skill,
@@ -349,7 +595,7 @@ def main(argv=None):
             report = audit(args)
             print(json.dumps(report, indent=2))
             return 3 if report["needs_review"] else 0
-        if args.skill:
+        if args.skill or args.panels:
             import PIL.Image  # noqa: F401
         from ok_use.client import connect
 

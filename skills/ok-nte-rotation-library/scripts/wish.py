@@ -67,16 +67,23 @@ def plan(goal):
     if not passive and re.search("继续|续查|上次那局", text):
         routes.append("ok-use-ok-mcp-orchestration/scripts/mcp_cli.py guide")
         steps.append("先找原任务 ID 并核对所属实例。原任务未确认前禁止提交")
+    profile = bool(re.search("角色档案|角色页|采集|卡带|觉醒节点|被动技能|角色特性", text))
+    if profile:
+        if not passive and re.search("采集|实机|游戏内|当前|实装", text):
+            routes.append("ok-nte-inspect-loadout/scripts/inspect_loadout.py --full --plan")
+            steps.append("先确认角色、窗口与空闲状态, 在已授权范围内采集全页并复核")
+        routes.append("ok-nte-inspect-loadout/scripts/character_profile.py")
+        steps.append("按槽建档或检索本地档案, 逐项读图核对后再复用")
     if (skill or writing or re.search("倍率|机制|技能|配装", text)) and "离线" not in text:
         routes.append("ok-nte-rotation-authoring/scripts/skill_lookup.py")
-        if not passive and re.search("我|实装|当前|游戏内|配装", text):
+        if not profile and not passive and re.search("我|实装|当前|游戏内|配装", text):
             routes.append("ok-nte-inspect-loadout/scripts/inspect_loadout.py")
         steps.append("写轴技能查公开分级数据。需要实装值时核对同角色同等级的异能描述与属性")
     if writing:
         routes.append("ok-nte-rotation-authoring/scripts/validate_package.py")
         steps.append("确认四槽与父版本, 只改一项, 静态验包和字节比对")
     if (
-        re.search("实机|测轴|验轴|迭代|复跑", text)
+        re.search("测轴|验轴|迭代|复跑" if profile else "实机|测轴|验轴|迭代|复跑", text)
         and not passive
         and not re.search("续查|刚才那局|上次那局", text)
     ):

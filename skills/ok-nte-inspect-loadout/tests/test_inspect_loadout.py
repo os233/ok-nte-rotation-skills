@@ -59,6 +59,16 @@ class InspectLoadout(unittest.TestCase):
             Path(path).write_bytes(b"mock")
         return {"image_size": [max_size, round(max_size * 9 / 16)], "real_size": [1920, 1080]}
 
+    def test_panels_stop_on_wrong_tab(self):
+        from PIL import Image
+
+        Image.open.return_value.__enter__ = Mock(return_value=Mock())
+        Image.open.return_value.__exit__ = Mock(return_value=False)
+        with patch.object(script, "check_tab", side_effect=RuntimeError("wrong tab")):
+            self.assertEqual(script.main(self.args + ["--slots", "1", "--panels"]), 1)
+        self.assertEqual(self.ok.click.call_count, 2)
+        self.assertFalse((self.out / "manifest.json").exists())
+
     def test_skill_pages(self):
         args = self.args + ["--slots", "1", "--tabs", "skills", "--skill", "e", "--scrolls", "1"]
         with patch.object(script, "skill_frame", return_value=(None, "top")):

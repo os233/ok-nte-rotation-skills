@@ -31,6 +31,13 @@ class Wishes(unittest.TestCase):
         self.assertTrue(any(item.endswith("guide") for item in resumed["routes"]))
         self.assertFalse(any(item.endswith("submit") for item in resumed["routes"]))
 
+    def test_profile_does_not_submit_benchmark(self):
+        routes = wish.plan("实机采集妮夏角色页")["routes"]
+        self.assertTrue(any("--full --plan" in route for route in routes))
+        self.assertFalse(any("submit" in route for route in routes))
+        offline = wish.plan("离线查角色档案")["routes"]
+        self.assertEqual(offline, ["ok-nte-inspect-loadout/scripts/character_profile.py"])
+
     def test_cards(self):
         cards = wish.plan("队伍列表")["teams"]
         self.assertEqual(len({c["id"] for c in cards}), len(cards))

@@ -1,5 +1,7 @@
 # ok-nte-rotation-skills
 
+“采集当前角色完整档案”或“查已核实的角色属性”走[全页采集与建档](skills/ok-nte-inspect-loadout/profile.md)。
+
 问“查整套技能和各段倍率”走[公开检索](skills/ok-nte-rotation-authoring/references/skill-lookup.md)。问“按我当前等级逐项核对”先走[角色页采集与复核](skills/ok-nte-inspect-loadout/SKILL.md)，再按实装等级检索。
 
 面向 `ok-nte` 外置写轴与轨外之境任务验轴的配套 Skill 集合。单仓库包含 5 个独立的 Skill，既可单独安装，也可配合形成“写轴 → 校验 → 实机测轴 → 日志复盘”的流程。
