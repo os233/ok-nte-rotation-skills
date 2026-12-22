@@ -134,6 +134,10 @@ self.record_window = window
 
 ## 计时与等待
 
+追短暂信号时，先画出宿主每段等待实际调用的函数。冷却确认可能在 task.wait_until 内调用可用性查询，单靠角色 sleep 无法覆盖。只在已发键的执行窗口观察原查询帧，保留原返回值，退出时清除跟踪。评分与排程仍须只读。不要用伪造冷却或强制终止技能循环换取提前出手。
+
+复盘时分开记录单次 helper 耗时、发键次数、冻结、资源和实际命中。先用同一批裁剪帧覆盖早返回、晚返回、闪避、点阵、遮挡和单帧误报，再决定是否实测。切人要区分动作完成、交回控制与目标角色实际出现。
+
 - 用 `self.clock.timer(timeout=...)` 和 `expired()`；高精度用 `precise=True`。
 - 用 `self.clock.now()` 读统一单调时间；不用 `time.time()` / `time.monotonic()` / `time.perf_counter()`。
 - 蓄力/长按等待若需在声音触发闪避/反击打断后自动恢复（如重击重按鼠标），使用 `self.sleep_with_sound_recovery(duration, on_resume=..., compensate=True)`（`heavy_attack()` 内部已接入）。

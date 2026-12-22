@@ -44,7 +44,12 @@ def plan(goal):
     review_only = bool(re.search("仅复盘|只复盘|只分析|仅分析|仅查看|只看", text)) or (
         "复盘" in text and not re.search("再跑|复跑|重新验轴|改完|跑完|验轴后", text)
     )
-    resume = bool(re.search("续查|刚才那局|上次那局|继续等待", text))
+    maintenance = bool(
+        re.search("升级|改进|更新|维护|沉淀", text)
+        and re.search("skills?|技能库|编排工具|ok-use-ok-mcp-orchestration", text, re.I)
+    )
+    interrupted = bool(re.search("回执丢|丢失回执|中断|更新后继续|重启后继续|没收到回执", text))
+    resume = interrupted or bool(re.search("续查|刚才那局|上次那局|继续等待", text))
     passive = review_only or bool(
         re.search(
             "暂停|停止|不测|不跑|不动|不要|只写|只读|离线|别动|别跑|不实机|不进游戏|先别"
@@ -75,14 +80,21 @@ def plan(goal):
         matches = []
     if passive:
         steps.append("禁止提交和游戏输入")
-    if re.search("复盘|日志|历史|对比|上次|继续|迭代|失败", text):
+    if re.search("复盘|日志|历史|对比|上次|迭代|失败", text) or (
+        "继续" in text and not maintenance
+    ):
         routes.append("ok-nte-rotation-benchmark/scripts/workflow.py review")
         steps.append("按原运行 ID 复核终态和证据。跨阵容只并列展示")
     writing = bool(re.search("写|编轴|优化|迭代|改轴", text)) and not re.search(
         "暂停|只读|停止|不要写|别写|不写|不改轴|不要改轴|别改轴|不改代码|不要改代码|别改代码", text
     )
-    writing = writing and not review_only and not resume
-    if not passive and (resume or ("继续" in text and not writing)):
+    if maintenance:
+        steps.append("复核技能版本和失败证据, 用离线回放与测试沉淀经验, 保留自动轴")
+    writing = writing and not review_only and not resume and not maintenance
+    if resume:
+        routes.insert(0, "ok-use-ok-mcp-orchestration/scripts/mcp_cli.py recover")
+        steps.insert(0, "已知 ID 只查原记录, 回执丢失按提交前 ID 找候选, 未确认归属不重投")
+    if not passive and (resume or ("继续" in text and not writing and not maintenance)):
         routes.append("ok-use-ok-mcp-orchestration/scripts/mcp_cli.py guide")
         steps.append("先找原任务 ID 并核对所属实例。原任务未确认前禁止提交")
     profile = bool(re.search("角色档案|角色页|采集|卡带|觉醒节点|被动技能|角色特性", text))
@@ -93,7 +105,7 @@ def plan(goal):
         routes.append("ok-nte-inspect-loadout/scripts/character_profile.py")
         steps.append("按槽建档或检索本地档案, 逐项读图核对后再复用")
     if (skill or writing or re.search("倍率|机制|技能|配装", text)) and not (
-        "离线" in text or review_only or resume
+        "离线" in text or review_only or resume or maintenance
     ):
         routes.append("ok-nte-rotation-authoring/scripts/skill_lookup.py")
         if not profile and not passive and re.search("我|实装|当前|游戏内|配装", text):
@@ -103,6 +115,9 @@ def plan(goal):
         steps.append("先读目标宿主 BaseChar.py 和 combat-planner.md, 再核对绑定实现与候选父版")
         routes.append("ok-nte-rotation-authoring/scripts/validate_package.py")
         steps.append("确认四槽与父版本, 只改一项, 静态验包和字节比对")
+    live_check = not maintenance or bool(
+        re.search("实跑|实机验证|实机验收|实机验轴|跑1局|跑1遍", text)
+    )
     if (
         re.search(
             "测轴|验轴|复跑"
@@ -112,6 +127,7 @@ def plan(goal):
         )
         and not passive
         and not resume
+        and live_check
         and not missing
         and len(matches) == 1
         and not (station and not 1 <= int(station[1]) <= 12)
@@ -137,6 +153,7 @@ def plan(goal):
         "mode": "plan_only",
         "submitted": False,
         "intent": {
+            "maintenance": maintenance,
             "write_rotation": writing,
             "baseline_version": (baseline[1] or baseline[2]) if baseline else None,
             "station": int(station[1]) if station else None,
@@ -151,7 +168,8 @@ def plan(goal):
             ),
         },
         "missing_ids": missing,
-        "confirm_slots": bool(missing) or len(matches) != 1 or len(ids) > 1,
+        "confirm_slots": bool(missing)
+        or (live_check and not resume and (len(matches) != 1 or len(ids) > 1)),
         "routes": list(dict.fromkeys(routes)),
         "characters": names,
         "skill": skill,
@@ -169,6 +187,7 @@ def brief(result):
         trials = team.get("trials", [])
         summary = {k: team[k] for k in ("id", "slots", "version", "route")}
         summary["latest_trial"] = trials[-1] if trials else None
+        summary["retained_version"] = team.get("retained_version")
         if version:
             source = next((t for t in trials if t["version"] == version), None)
             if source is None and team["version"] == version:

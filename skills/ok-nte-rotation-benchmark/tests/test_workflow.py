@@ -198,6 +198,34 @@ class Workflow(unittest.TestCase):
                 wf.submit(self.args)
             self.assertNotIn("run-task", [c.args[1] for c in call.call_args_list])
 
+    def test_cooldown_and_tail_evidence(self):
+        path = self.run_data() / "run.log"
+        path.write_text(
+            "BENCH6 cooldown_samples=0\nBENCH6 cooldown_samples=6\n"
+            "BENCH6 third_flash=cooldown\n"
+            "BENCH6 1.0.19 E sent=True keys=18 total=6.734 freeze=0.000\n"
+            "BENCH6 1.0.19 E sent=False keys=0 total=0.250 freeze=0.125\n"
+            "BENCH6 diagnostic mask Q ready=True\nBENCH6 no_q tail=confirmed\n"
+            "BENCH6 diagnostic mask Q ready=None\nBENCH6 no_q consumed=False\n"
+        )
+        data = wf.summarize(path.parent)
+        evidence = data["handoff"]
+        self.assertEqual(evidence["cooldown_samples"], [0, 6])
+        self.assertEqual(evidence["cooldown_flash"], 1)
+        self.assertEqual(evidence.get("tail_confirmed", 0), 1)
+        self.assertEqual(evidence["timeout"], 1)
+        self.assertEqual(evidence["masked_q_ready"], [True, None])
+        self.assertEqual(data["e_calls"]["count"], 2)
+        self.assertEqual(data["e_calls"]["longest"]["keys"], 18)
+        self.assertEqual(data["e_calls"]["longest"]["total"], 6.734)
+        self.assertEqual(data["e_calls"]["longest"]["freeze"], 0)
+        self.assertEqual(data["e_calls"]["failed"], 1)
+        path.write_text("BENCH6 no_q tail=confirmed\n")
+        data = wf.summarize(path.parent)
+        self.assertIsNone(data["e_calls"])
+        self.assertIsNone(data["handoff"]["cooldown_samples"])
+        self.assertFalse(data["diagnostic"])
+
     def test_single_json_review(self):
         self.run_data("base", hud_last="08:56")
         self.run_data()

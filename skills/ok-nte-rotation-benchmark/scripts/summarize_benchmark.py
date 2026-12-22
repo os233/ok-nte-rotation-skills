@@ -121,6 +121,9 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
         "extended", "extended_with_e", "extended_zero_e",
     ), 0)
     handoff = {"third_age": [], "prehold_wait": [], "steady": 0, "consumed": 0, "timeout": 0}
+    cooldown_samples = []
+    masked_q_ready = []
+    calls = []
     diagnostic = False
     pending_extension = False
     chains = Counter()
@@ -150,6 +153,22 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
                     used_normals = int(chain[3]) > 0
                     chains["with_normals"] += int(used_normals)
                     chains["second_e_after_normals"] += int(used_normals and casts >= 2)
+            if event := re.search(
+                r"BENCH6 ([0-9.]+) E sent=(True|False) keys=(\d+) "
+                r"total=(\d+\.\d+) freeze=(-?\d+\.\d+)\b", line
+            ):
+                calls.append({
+                    "version": event[1], "sent": event[2] == "True", "keys": int(event[3]),
+                    "total": float(event[4]), "freeze": float(event[5]),
+                })
+            if event := re.search(r"BENCH6 cooldown_samples=(\d+)\b", line):
+                cooldown_samples.append(int(event[1]))
+            elif "BENCH6 third_flash=cooldown" in line:
+                handoff["cooldown_flash"] = handoff.get("cooldown_flash", 0) + 1
+            elif "BENCH6 no_q tail=confirmed" in line:
+                handoff["tail_confirmed"] = handoff.get("tail_confirmed", 0) + 1
+            elif event := re.search(r"BENCH6 diagnostic mask Q ready=(True|False|None)\b", line):
+                masked_q_ready.append({"True": True, "False": False, "None": None}[event[1]])
             if "BENCH6 diagnostic mask Q" in line or "BENCH_DIAGNOSTIC=True" in line:
                 diagnostic = True
             if event := re.search(r"BENCH6 third_age=(\d+\.\d+) prehold_wait=(\d+\.\d+)", line):
@@ -282,7 +301,16 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
         "hud_diagnostics": dict(diagnostics),
         "team6": team6 if any(team6.values()) else None,
         "diagnostic": diagnostic,
-        "handoff": handoff if any(handoff.values()) else None,
+        "handoff": {
+            **handoff,
+            "cooldown_samples": cooldown_samples or None,
+            "masked_q_ready": masked_q_ready or None,
+        } if any(handoff.values()) or cooldown_samples or masked_q_ready else None,
+        "e_calls": {
+            "count": len(calls),
+            "failed": sum(not call["sent"] for call in calls),
+            "longest": max(calls, key=lambda call: call["total"]),
+        } if calls else None,
         "chains": dict(chains) or None,
         "heavy": heavy if heavy["started"] or heavy["ended"] else None,
         "station_incomplete": incomplete,

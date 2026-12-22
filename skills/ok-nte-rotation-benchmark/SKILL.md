@@ -15,6 +15,8 @@ description: 用于测轴、验轴、显式启动测轴服务、排查切人超�
 
 用户指定现有轴时先确认实际加载版本，不装最新候选。交给 CodeBuddy 时先预检，按[单次委派和诊断复盘](references/workflow.md#单次委派和诊断复盘)锁定服务与上次记录。把普通计时、机制诊断和历史复盘分开。说明哪一条愿望已由证据验证、哪条仍缺样本。
 
+排查长 E、漏采或尾伤时先查 `e_calls.longest` 与 `handoff`，再看对应帧。按[冷却与尾伤复盘](references/nitsa-benchmark.md#冷却与尾伤复盘)区分冷却内捕获、稳定满标、资源消耗、尾伤辅助判断与超时。更新中断时先用编排工具 `recover` 找原局，禁止用一次新跑覆盖旧证据。
+
 ## 按场景检查依赖
 
 首次实测或环境变更时由 Agent 自动执行对应检查。用实际加载的技能路径，`$flow` 指向本技能的 `scripts/workflow.py`，`$cli` 指向 [MCP 编排技能](https://github.com/os233/ok-use-ok-mcp-orchestration) 的 `scripts/mcp_cli.py`。已有运行优先按 ID 续查。离线 `review` 和日志汇总只需 Python 3.12 标准库及日志。

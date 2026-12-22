@@ -91,6 +91,31 @@ class Wishes(unittest.TestCase):
         ):
             self.assertEqual(wish.plan(goal)["intent"]["execution"], "no_submit")
 
+    def test_maintenance_and_lost_receipt(self):
+        goal = "暂停优化轴。升级ok-nte-rotation-skills和ok-use-ok-mcp-orchestration, 沉淀经验"
+        plan = wish.plan(goal)
+        self.assertTrue(plan["intent"]["maintenance"])
+        self.assertFalse(plan["confirm_slots"])
+        self.assertFalse(wish.plan("继续升级ok-nte-rotation-skills")["intent"]["write_rotation"])
+        self.assertFalse(any(
+            r.endswith(" guide") for r in wish.plan("继续升级ok-nte-rotation-skills")["routes"]
+        ))
+        live = wish.plan("暂停改轴, 升级skills后派CodeBuddy用现有队伍6实跑一局")
+        self.assertEqual(live["intent"]["execution"], "preflight_only")
+        self.assertFalse(live["intent"]["write_rotation"])
+        self.assertEqual(plan["intent"]["execution"], "no_submit")
+        self.assertFalse(plan["intent"]["write_rotation"])
+        self.assertFalse(any("lookup" in r or "guide" in r for r in plan["routes"]))
+        for goal in ("队伍6验轴回执丢了", "更新中断后继续队伍6实机验轴", "只读恢复刚才那局"):
+            with self.subTest(goal=goal):
+                plan = wish.plan(goal)
+                self.assertTrue(any(r.endswith(" recover") for r in plan["routes"]))
+                self.assertFalse(any(r.endswith(" submit") for r in plan["routes"]))
+                self.assertFalse(plan["submitted"])
+        card = wish.brief(wish.plan("队伍6基线1.0.16"))["teams"][0]
+        self.assertEqual(card["latest_trial"]["decision"], "rollback")
+        self.assertEqual(card["retained_version"], "1.0.16")
+
     def test_cards(self):
         cards = wish.plan("队伍列表")["teams"]
         self.assertEqual(len({c["id"] for c in cards}), len(cards))
