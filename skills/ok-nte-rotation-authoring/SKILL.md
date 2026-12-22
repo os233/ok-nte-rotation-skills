@@ -11,6 +11,10 @@ description: 批量查询异环角色主动与被动技能、各技能不同等�
 
 用户只给队名、编号或“继续上次”时，先查[队伍经验库](../ok-nte-rotation-library/SKILL.md)，核实当前槽位、父版和上一次失败原因。只问技能直接走[技能检索](references/skill-lookup.md)，不启动游戏。只要求写轴时交付独立包，保留原安装。用户给了截图先读图，要求核对本人当前值时再走[游戏异能页](../ok-nte-inspect-loadout/SKILL.md)。
 
+## 继续迭代或解释现有手法
+
+有宿主源码时先读目标版本 `src/char/BaseChar.py` 与 `docs/zh-CN/development/combat-planner.md` 的相关段落，再对照内置角色和实际绑定的外置实现，按[出招核查](references/api_reference.md#出招核查)走一遍成功与失败路径。只读过摘要或没有源码时标明未核实的部分。解释现有手法先给实际动作顺序和触发条件，再区分设计意图、日志证据和画面结算。仅复盘本地实现无需重新检索外部攻略。
+
 ## 第 0 步：写轴前调研
 
 按[调研清单](references/research-sources.md)先查工坊和本地参考包, 再核对四站 Wiki、社区图文与视频。按实际穿戴核查空幕、驱动块套装和弧盘被动与主动技（R）的触发条件及增益窗口。未审查代码严禁导入或执行。外部结论标为 `UNVERIFIED`, 写前核对宿主输入语义, 写后经授权单变量 A/B 实测。
@@ -53,4 +57,4 @@ python scripts/validate_package.py $PackageZip --against $PackageDir --check-hoo
 
 ## ok-nte 源码贡献
 
-仅当目标是修改宿主时，核对目标版本的 BaseChar、Planner 公开接口和工坊加载规则。遵循宿主贡献说明，执行相关测试并说明兼容性变化。提交和发布按用户授权处理。
+修改宿主时另核对工坊加载规则。遵循宿主贡献说明，执行相关测试并说明兼容性变化。提交和发布按用户授权处理。

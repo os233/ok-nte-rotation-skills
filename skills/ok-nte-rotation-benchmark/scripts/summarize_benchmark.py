@@ -116,6 +116,11 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
     switches = Counter()
     diagnostics = Counter()
     heavy = {"started": 0, "ended": 0, "dodges_during_hold": 0}
+    team6 = dict.fromkeys((
+        "total", "q1", "q1_zero_e", "second_e", "limit", "skip_wait",
+        "extended", "extended_with_e", "extended_zero_e",
+    ), 0)
+    pending_extension = False
     chains = Counter()
     holding = False
     loaded = None
@@ -143,6 +148,25 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
                     used_normals = int(chain[3]) > 0
                     chains["with_normals"] += int(used_normals)
                     chains["second_e_after_normals"] += int(used_normals and casts >= 2)
+            if "BENCH6 1.0.10 extend initial E wait" in line:
+                team6["extended"] += 1
+                pending_extension = True
+            elif "BENCH6 1.0.9 skip initial E wait for Q" in line:
+                team6["skip_wait"] += 1
+                pending_extension = False
+            elif event := re.search(
+                r"BENCH6 chain casts=(\d+) q1=(True|False) limit=(True|False)\b", line
+            ):
+                casts = int(event[1])
+                q1 = event[2] == "True"
+                team6["total"] += 1
+                team6["q1"] += int(q1)
+                team6["q1_zero_e"] += int(q1 and not casts)
+                team6["second_e"] += int(casts >= 2)
+                team6["limit"] += int(event[3] == "True")
+                if pending_extension and q1:
+                    team6["extended_with_e" if casts else "extended_zero_e"] += 1
+                pending_extension = False
             if "BENCH6 heavy start" in line or "BENCH5 heavy start" in line:
                 heavy["started"] += 1
                 holding = True
@@ -245,6 +269,7 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
         "combat_timeout": result.get("combat_timeout"),
         "exited_to_platform": result.get("exited_to_platform"),
         "hud_diagnostics": dict(diagnostics),
+        "team6": team6 if any(team6.values()) else None,
         "chains": dict(chains) or None,
         "heavy": heavy if heavy["started"] or heavy["ended"] else None,
         "station_incomplete": incomplete,

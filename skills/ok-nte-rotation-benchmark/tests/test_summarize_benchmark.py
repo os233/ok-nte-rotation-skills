@@ -24,6 +24,29 @@ class Summary(unittest.TestCase):
             status="upper_cleared", station=1, mode="upper", hud_first="09:59",
             hud_last="09:12", hud_sample_count=2))), encoding="utf8")
 
+    def test_team6_windows_and_truncated_extension(self):
+        self.log.write_text(
+            "BENCH5 chain end casts=2 reason=limit normals=1\n"
+            "BENCH6 1.0.10 extend initial E wait\n"
+            "BENCH6 chain casts=0 q1=True limit=False\n"
+            "BENCH6 1.0.10 extend initial E wait\n"
+            "BENCH6 chain casts=1 q1=True limit=False\n"
+            "BENCH6 chain casts=2 q1=True limit=True\n"
+            "BENCH6 1.0.9 skip initial E wait for Q\n"
+            "BENCH6 chain casts=0 q1=False limit=False\n"
+            "BENCH6 1.0.10 extend initial E wait\n"
+        )
+        data = sb.summarize(self.folder)
+        self.assertEqual(data["chains"]["total"], 1)
+        self.assertEqual(data["team6"], {
+            "total": 4, "q1": 3, "q1_zero_e": 1, "second_e": 1, "limit": 1,
+            "skip_wait": 1, "extended": 3, "extended_with_e": 1, "extended_zero_e": 1,
+        })
+
+    def test_missing_team6_evidence_is_unknown(self):
+        self.log.write_text("BENCH6 heavy start casts=2\nBENCH6 heavy end\n")
+        self.assertIsNone(sb.summarize(self.folder)["team6"])
+
     def test_parse(self):
         for raw in ('{"ok":true}', "{'ok': True}"):
             self.assertEqual(sb.parse_result(raw), {"ok": True})
