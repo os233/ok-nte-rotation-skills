@@ -39,8 +39,10 @@ def mcp(args, *parts, environment=None):
     if not isinstance(data, dict):
         raise TypeError("unexpected MCP response")
     if process.returncode and parts[0] not in ("wait", "start"):
+        if data.get("reason") in ("capture_failed", "invalid_or_cached_frame"):
+            raise ValueError("capture not ready; no submission; check window and guide")
         if data.get("reason") == "handoff_mismatch":
-            raise ValueError("handoff_mismatch: inspect guide and recover before another submission")
+            raise ValueError("handoff_mismatch: check guide and recover before another submission")
         raise ValueError(f"{parts[0]} failed or busy; inspect MCP records")
     return data
 
@@ -75,6 +77,17 @@ def validate_plan(args):
             raise ValueError("full station requires fixed team disabled")
 
 
+def warmup(args, pid=None):
+    report = mcp(args, "warmup")
+    if (
+        report.get("capture_ready") is not True or report.get("cached") is not False
+        or not report.get("pid") or (pid is not None and report["pid"] != pid)
+        or report.get("submitted") is not False
+    ):
+        raise ValueError("fresh capture not confirmed on expected MCP instance")
+    return report
+
+
 def start(args):
     validate_plan(args)
     if not 0.3 <= args.poll_interval <= 60 or not 1 <= args.combat_timeout <= 600:
@@ -99,6 +112,11 @@ def start(args):
     if result.get("idle") is not True or not result.get("pid"):
         return result, 2
     result["settings_applied"] = result["started"]
+    try:
+        result["capture"] = warmup(args, result["pid"])
+    except ValueError as exc:
+        return {**result, "capture_ready": False, "error": str(exc), "next": "guide"}, 2
+    result["capture_ready"] = True
     result["next"] = (
         "verify_window_and_preflight" if result["started"] else "verify_existing_settings"
     )
@@ -129,7 +147,8 @@ def submit(args):
     if expected_pid is not None and plan["pid"] != expected_pid:
         raise ValueError("MCP instance changed since handoff")
     if not args.execute:
-        return {**plan, "state": "ready", "submitted": False}
+        capture = warmup(args, plan["pid"])
+        return {**plan, "state": "ready", "submitted": False, "capture": capture}
     name = "run_upper_benchmark.py" if args.mode == "upper" else "run_full_station_benchmark.py"
     source = Path(__file__).with_name(name).read_text("utf8")
     marker = "EXPECTED_PRESETS = None"
@@ -358,6 +377,7 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     doctor = commands.add_parser("doctor", help="Check local dependencies without starting MCP")
     doctor.add_argument("mode", choices=("live", "desktop", "ocr"))
+    commands.add_parser("warmup", help="verify fresh idle frame without a task")
     plan = commands.add_parser("submit", help="online preflight only unless --execute")
     launch = commands.add_parser("start", help="start service only, never submit")
     launch.add_argument(
@@ -404,6 +424,8 @@ def main(argv=None):
             from station_history import history
 
             data, code = history(args, run_id, reasons)
+        elif args.command == "warmup":
+            data, code = warmup(args), 0
         elif args.command == "start":
             data, code = start(args)
         elif args.command == "submit":

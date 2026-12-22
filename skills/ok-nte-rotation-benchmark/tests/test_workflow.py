@@ -36,6 +36,7 @@ class Workflow(unittest.TestCase):
             "ready_for_baseline": True,
             "idle": True,
             "connection": {"pid": 4},
+            "capture_ready": True, "pid": 4, "cached": False, "submitted": False,
         }
 
     def test_doctor_isolates_interpreters(self):
@@ -165,14 +166,15 @@ class Workflow(unittest.TestCase):
         self.args.combat_timeout = 360
         for launched in (True, False):
             ready = dict(pid=12, started=launched, idle=True, submitted=False, state="idle")
-            with patch.object(wf, "mcp", return_value=ready) as call:
+            frame = dict(self.ready, pid=12)
+            with patch.object(wf, "mcp", side_effect=[ready, frame]) as call:
                 data, rc = wf.start(self.args)
                 self.assertEqual(rc, 0)
                 self.assertIs(data["settings_applied"], launched)
                 self.assertFalse(data["submitted"])
-                call.assert_called_once()
-                self.assertEqual(call.call_args.args[1], "start")
-                env = call.call_args.kwargs["environment"]
+                self.assertTrue(data["capture_ready"])
+                self.assertEqual(call.call_args.args[1], "warmup")
+                env = call.call_args_list[0].kwargs["environment"]
                 self.assertEqual(env["OK_NTE_BENCH_UPPER_TEAM"], "6")
                 self.assertEqual(env["OK_NTE_BENCH_LOWER_TEAM"], "")
                 self.assertEqual(env["OK_NTE_BENCH_ALLOW_LEAVE_STATION"], "0")
@@ -462,12 +464,23 @@ class Workflow(unittest.TestCase):
         ):
             wf.resume(self.args)
 
+    def test_capture_guard(self):
+        for change in (dict(cached=True), dict(pid=9), dict(capture_ready=False)):
+            with self.subTest(change=change), patch.object(
+                wf, "mcp", side_effect=[self.ready, self.ready, dict(self.ready, **change)]
+            ) as calls, self.assertRaises(ValueError):
+                wf.submit(self.args)
+            self.assertNotIn("run-task", [c.args[1] for c in calls.call_args_list])
+
     def test_start_cli_round_trip(self):
         cli = self.root / "fake_cli.py"
         cli.write_text(
             """import json
 import os
 import sys
+if sys.argv[3] == "warmup":
+    print(json.dumps(dict(pid=42, capture_ready=True, cached=False, submitted=False)))
+    sys.exit()
 assert sys.argv[3] == "start"
 assert os.environ["OK_NTE_BENCH_STATION"] == "11"
 assert os.environ["OK_NTE_BENCH_UPPER_TEAM"] == "6"

@@ -115,7 +115,7 @@ Q 技能演出可能暂停 HUD 倒计时，战斗墙钟仍在计时。低 DPS �
 & $ProjectPython $McpCli --project $ProjectRoot run-task "$SkillRoot\scripts\run_full_station_benchmark.py" --wait --timeout 1200
 ```
 
-新启动提权 MCP 后，首次 `run-task` 偶发 WGC 报错 `Selected capture method is not supported`。仅在确认失败于 `phase == "preparing"` 且 `active_runs` 为空时重试一次。`phase == "running"` 时禁止重投。
+使用配套新版 MCP CLI。workflow 的 start 和 submit 预检会自动预热截图。服务已在线时也可独立执行 `workflow.py --project . --cli <mcp_cli.py> warmup`，无需改队或进入战斗。核实 PID、`capture_ready=true`、`cached=false` 和目标窗口。正式执行由 MCP 在 run-task 前复核新帧，最多尝试三次截图。失败查 guide 和窗口，不自动重投。
 
 `run_upper_benchmark.py` 打开路线图失败后先用 `ensure_main(in_world=True)` 恢复，再原地重试一次 `open_route_panel()`，仍失败才传送。入战前每轮先用 `handle_buff_popup()` 处理每日增益弹窗，再走向触发点。
 
