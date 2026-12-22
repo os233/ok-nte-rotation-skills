@@ -126,11 +126,21 @@ class Workflow(unittest.TestCase):
 
     def test_rollback_not_hidden_by_average(self):
         self.run_data("base")
-        self.run_data("slow", hud_last="08:57")
+        self.run_data("slow", hud_last="08:54")
         self.run_data("fast", hud_last="09:08")
         report = wf.review(self.root, ["fast", "slow"], "base")
         self.assertEqual(report["recommendation"], "rollback")
         self.assertEqual(report["rollback_ids"], ["slow"])
+
+    def test_rollback_threshold_override(self):
+        self.run_data("base")
+        self.run_data("four", hud_last="08:55")
+        self.assertEqual(wf.review(self.root, ["four"], "base")["rollback_ids"], [])
+        for options, expected in [([], []), (["--rollback-seconds", "4"], ["four"])]:
+            argv = ["--project", str(self.root), "review", "four", "--baseline", "base"]
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(wf.main(argv + options), 0)
+            self.assertEqual(json.loads(out.getvalue())["rollback_ids"], expected)
 
     def test_full_station(self):
         half = {

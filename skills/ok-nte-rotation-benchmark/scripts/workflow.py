@@ -13,6 +13,8 @@ from statistics import mean, median
 
 from summarize_benchmark import compare, seconds, summarize
 
+DEFAULT_ROLLBACK_SECONDS = 5
+
 
 def run_id(value):
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
@@ -169,7 +171,7 @@ def reasons(data):
     return issues
 
 
-def review(root, ids, baseline=None, threshold=2):
+def review(root, ids, baseline=None, threshold=DEFAULT_ROLLBACK_SECONDS):
     if len(set(ids + ([baseline] if baseline else []))) != len(ids) + bool(baseline):
         raise ValueError("duplicate run ID")
     runs = []
@@ -262,7 +264,7 @@ def main(argv=None):
     report = commands.add_parser("review")
     report.add_argument("ids", nargs="+")
     report.add_argument("--baseline")
-    report.add_argument("--rollback-seconds", type=float, default=2)
+    report.add_argument("--rollback-seconds", type=float, default=DEFAULT_ROLLBACK_SECONDS)
     args = parser.parse_args(argv)
     args.project = args.project.resolve()
     if args.command != "review" and not args.cli:

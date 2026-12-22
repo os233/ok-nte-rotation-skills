@@ -37,14 +37,14 @@ $run
 ```powershell
 $flow = Join-Path $SkillRoot 'scripts/workflow.py'
 & $ProjectPython $flow --project $ProjectRoot review $run
-& $ProjectPython $flow --project $ProjectRoot review $run1 $run2 --baseline $base --rollback-seconds 2
+& $ProjectPython $flow --project $ProjectRoot review $run1 $run2 --baseline $base --rollback-seconds 5
 ```
 
 每个 ID 只传一次。读取 `logs/mcp/<ID>`。严格验收检查成功终态、通关、单上行退站、Planner 动作及每半场四个角色、墙钟、声音动作计数、至少两次 HUD 采样。全站检查转场倒计时。跨局还核对站点、模式、预设、角色顺序及模块、声音状态、轮询和超时。包版本、装备和窗口状态仍需人工核对。旧日志缺字段可用 `summarize_benchmark.py` 查看。
 
 `accepted` 表示证据够用且各局可比。失败时按 `reasons` 补证，不计算差值。`hud` 只统计候选局，差值为候选减基线。给出基线时按以下顺序建议操作。
 
-1. 任一局慢至少阈值秒时提示 `rollback`，列出 `rollback_ids`，由人复核并决定是否回退。
+1. 默认任一候选局比基线慢 5 秒及以上时提示 `rollback`，列出 `rollback_ids`，由人复核并决定是否回退。
 2. `inspect_ids` 标记 ERROR、HUD 异常、路线失败或过期、重击起止计数不一致的局，提示 `inspect`。重新锚定 HUD 会直接阻断验收。
 3. 候选不足两局或中位差不超过轮询间隔时提示 `repeat`。其他情况按中位数给出 `candidate` 或 `keep_baseline`。
 
