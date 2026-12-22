@@ -76,9 +76,31 @@ def summarize_half(record, log):
 def redact(message):
     message = re.sub(r"(?i)[a-z]:[\\/]+Users[\\/]+[^\\/\s]+", "<USER_DIR>", message)
     message = re.sub(r"(?i)\bBearer\s+\S+", "Bearer <REDACTED>", message)
-    message = re.sub(r"""(?ix)(?:[\w-]*token|api[_-]?key|password|secret|authorization)["']?\s*[:=]\s*["']?[^\s,"']+""",
-                     "<REDACTED>", message)
+    message = re.sub(
+        r"""(?ix)(?:[\w-]*token|api[_-]?key|password|secret|authorization)"""
+        r"""["']?\s*[:=]\s*["']?[^\s,"']+""",
+        "<REDACTED>", message,
+    )
     return re.sub(r"\b(?:sk-|gh[pousr]_|github_pat_|eyJ)[\w.-]+", "<REDACTED>", message)
+
+
+def collect_diagnostics(line, alerts, switches):
+    if "PostMessage failed" in line and "(5," in line:
+        alerts["input_access_denied"] += 1
+    if "Selected capture method is not supported" in line:
+        alerts["capture_unsupported"] += 1
+    if ":mark dead" in line:
+        if "switch char timeout" in line:
+            alerts["switch_timeout"] += 1
+        elif "revive confirm is visible" in line:
+            alerts["revive_prompt"] += 1
+        else:
+            alerts["other_death_marker"] += 1
+    if "planner switch_next_char" in line:
+        if "detected by active health change" in line:
+            switches["health_change"] += 1
+        elif "detected by char index fallback" in line:
+            switches["index_fallback"] += 1
 
 
 def summarize(directory, include_excerpts=False, *, require_id=False):
@@ -90,6 +112,8 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
     routes = dict.fromkeys(("locked", "fulfilled", "expired", "failed"), 0)
     counts = Counter()
     excerpts = {"ERROR": [], "WARNING": []}
+    alerts = Counter()
+    switches = Counter()
     diagnostics = Counter()
     heavy = {"started": 0, "ended": 0, "dodges_during_hold": 0}
     chains = Counter()
@@ -101,11 +125,15 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
     path = directory / "run.log"
     available = path.is_file()
     categories = defaultdict(Counter)
-    with (path.open(encoding="utf-8-sig", errors="replace") if available else nullcontext(())) as stream:
+    source = path.open(encoding="utf-8-sig", errors="replace") if available else nullcontext(())
+    with source as stream:
         for line in stream:
+            collect_diagnostics(line, alerts, switches)
             if event := re.search(r"HUD_TIMER_(OUTLIER|OUT_OF_RANGE|REANCHOR)=", line):
                 diagnostics[event[1].lower()] += 1
-            if chain := re.search(r"BENCH5 chain end casts=(\d+) reason=(\w+)(?: normals=(\d+))?", line):
+            if chain := re.search(
+                r"BENCH5 chain end casts=(\d+) reason=(\w+)(?: normals=(\d+))?", line
+            ):
                 casts = int(chain[1])
                 chains["total"] += 1
                 chains[chain[2]] += 1
@@ -220,6 +248,7 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
         "chains": dict(chains) or None,
         "heavy": heavy if heavy["started"] or heavy["ended"] else None,
         "station_incomplete": incomplete,
+        "diagnostics": {"alerts": dict(alerts), "switches": dict(switches)},
         "log_available": available,
         "elapsed_sec": elapsed_sec,
         **({"halves": halves} if halves else {}),
@@ -232,7 +261,8 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
         "strict_route": routes if available else dict.fromkeys(routes),
         "issues": {k: {"count": counts[k] if available else None,
                        "categories": dict(categories[k]),
-                       **({"excerpts": v} if include_excerpts else {})} for k, v in excerpts.items()},
+                       **({"excerpts": v} if include_excerpts else {})}
+                   for k, v in excerpts.items()},
     }
 
 
@@ -243,6 +273,8 @@ def _fmt(value):
 def display(data):
     if not data["log_available"]:
         print("run.log missing, log metrics n/a")
+    if data.get("diagnostics", {}).get("alerts"):
+        print("alerts:", data["diagnostics"]["alerts"])
     if data["station_incomplete"]:
         print("station incomplete")
     for key in ("run_id", "mode", "station", "status", "result_status"):

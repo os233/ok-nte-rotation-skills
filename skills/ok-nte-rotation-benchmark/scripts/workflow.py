@@ -1,4 +1,4 @@
-"""One JSON document per invocation. Never retries a submission or starts a service."""
+"""One JSON document per invocation. Only start may launch MCP. Never retries submissions."""
 
 import argparse
 import json
@@ -22,14 +22,14 @@ def run_id(value):
     return value
 
 
-def mcp(args, *parts):
+def mcp(args, *parts, environment=None):
     command = [sys.executable, str(args.cli), "--project", str(args.project), *parts]
     process = subprocess.run(
         command,
         cwd=args.project,
         capture_output=True,
         check=False,
-        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        env={**os.environ, **(environment or {}), "PYTHONIOENCODING": "utf-8"},
     )
     try:
         data = json.loads(process.stdout.decode("utf-8-sig"))
@@ -37,7 +37,7 @@ def mcp(args, *parts):
         raise ValueError(f"{parts[0]}: no single JSON response; inspect MCP records") from None
     if not isinstance(data, dict):
         raise TypeError("unexpected MCP response")
-    if process.returncode and parts[0] != "wait":
+    if process.returncode and parts[0] not in ("wait", "start"):
         raise ValueError(f"{parts[0]} failed or busy; inspect MCP records")
     return data
 
@@ -49,7 +49,7 @@ def idle(args, *extra):
     return result["connection"]["pid"]
 
 
-def preflight(args):
+def validate_plan(args):
     if args.upper == args.lower or (args.mode == "full" and args.lower is None):
         raise ValueError("full needs a lower team; upper and lower must differ")
     if args.mode == "upper":
@@ -62,6 +62,40 @@ def preflight(args):
         presets = json.loads(db.read_text("utf-8-sig"))["team_presets"]
         if any(team["is_fixed"] for team in presets):
             raise ValueError("full station requires fixed team disabled")
+
+
+def start(args):
+    validate_plan(args)
+    if not 0.3 <= args.poll_interval <= 60 or not 1 <= args.combat_timeout <= 600:
+        raise ValueError("invalid poll interval or combat timeout")
+    settings = {
+        "STATION": args.station,
+        "UPPER_TEAM": args.upper,
+        "LOWER_TEAM": args.lower or "",
+        "POLL_INTERVAL": args.poll_interval,
+        "COMBAT_TIMEOUT": args.combat_timeout,
+        "ALLOW_LEAVE_STATION": 0,
+        "EXIT_AFTER_UPPER": 1,
+    }
+    result = mcp(
+        args, "start", "--wait-ready", str(args.wait_ready),
+        environment={"OK_NTE_BENCH_" + k: str(v) for k, v in settings.items()},
+    )
+    if result.get("submitted") is not False:
+        raise ValueError("unexpected start response")
+    if result.get("state") == "busy":
+        return result, 3
+    if result.get("idle") is not True or not result.get("pid"):
+        return result, 2
+    result["settings_applied"] = result["started"]
+    result["next"] = (
+        "verify_window_and_preflight" if result["started"] else "verify_existing_settings"
+    )
+    return result, 0
+
+
+def preflight(args):
+    validate_plan(args)
     ready = mcp(args, "preflight", "--check-mcp")
     if ready.get("ready_for_baseline") is not True or ready.get("mcp_reachable") is not True:
         raise ValueError("MCP preflight failed")
@@ -190,6 +224,7 @@ def review(root, ids, baseline=None, threshold=DEFAULT_ROLLBACK_SECONDS):
         for run in runs
         if run["issues"]["ERROR"]["count"]
         or run["hud_diagnostics"]
+        or run["diagnostics"]["alerts"]
         or run["strict_route"]["failed"]
         or run["strict_route"]["expired"]
         or (run["heavy"] and run["heavy"]["started"] != run["heavy"]["ended"])
@@ -253,10 +288,17 @@ def main(argv=None):
     parser.add_argument("--cli", type=Path, help="trusted mcp_cli.py")
     commands = parser.add_subparsers(dest="command", required=True)
     plan = commands.add_parser("submit", help="online preflight only unless --execute")
-    plan.add_argument("--mode", choices=("upper", "full"), required=True)
-    plan.add_argument("--station", type=int, choices=range(1, 13), required=True)
-    plan.add_argument("--upper", type=int, choices=range(1, 7), required=True)
-    plan.add_argument("--lower", type=int, choices=range(1, 7))
+    launch = commands.add_parser("start", help="start service only, never submit")
+    launch.add_argument(
+        "--wait-ready", type=int, choices=range(1, 121), default=45, metavar="SECONDS"
+    )
+    launch.add_argument("--poll-interval", type=float, default=2.0)
+    launch.add_argument("--combat-timeout", type=int, default=360)
+    for command in (plan, launch):
+        command.add_argument("--mode", choices=("upper", "full"), required=True)
+        command.add_argument("--station", type=int, choices=range(1, 13), required=True)
+        command.add_argument("--upper", type=int, choices=range(1, 7), required=True)
+        command.add_argument("--lower", type=int, choices=range(1, 7))
     plan.add_argument("--execute", action="store_true")
     wait = commands.add_parser("resume")
     wait.add_argument("run_id")
@@ -268,11 +310,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     args.project = args.project.resolve()
     if args.command != "review" and not args.cli:
-        parser.error("supply --cli before submit or resume")
+        parser.error("supply --cli before start, submit or resume")
     try:
         if args.cli:
             args.cli = args.cli.resolve(strict=True)
-        if args.command == "submit":
+        if args.command == "start":
+            data, code = start(args)
+        elif args.command == "submit":
             data, code = submit(args), 0
         elif args.command == "resume":
             if args.timeout < 1:
@@ -285,6 +329,8 @@ def main(argv=None):
             code = 0 if data["accepted"] else 4
     except (OSError, ValueError, KeyError, TypeError) as exc:
         data = {"error": str(exc) if type(exc) is ValueError else type(exc).__name__}
+        if args.command == "start":
+            data.update(submitted=False, next="guide")
         if args.command == "resume":
             data["run_id"] = args.run_id
         if args.command == "submit" and args.execute:

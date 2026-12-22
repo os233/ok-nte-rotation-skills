@@ -1,5 +1,11 @@
 # ok-nte-rotation-skills
 
+## 从一句话到服务预检
+
+- “看看能不能跑”使用 MCP 的 `guide` 和在线预检，保持只读。
+- “帮我拉起第 12 站上行队伍 6 的测轴服务”使用[测轴 workflow 的 start](skills/ok-nte-rotation-benchmark/references/workflow.md)，启动服务后停止。需配套支持 `start` 的 [MCP 编排技能](https://github.com/os233/ok-use-ok-mcp-orchestration)。
+- “查上次为什么慢”使用 `review`，看 `diagnostics.alerts`、`inspect_ids` 和 `rollback_ids`。服务启动、提交和按 ID 续查是独立操作。暂停迭代时不发起战斗。
+
 “采集当前角色完整档案”或“查已核实的角色属性”走[全页采集与建档](skills/ok-nte-inspect-loadout/profile.md)。
 
 问“查整套技能和各段倍率”走[公开检索](skills/ok-nte-rotation-authoring/references/skill-lookup.md)。问“按我当前等级逐项核对”先走[角色页采集与复核](skills/ok-nte-inspect-loadout/SKILL.md)，再按实装等级检索。

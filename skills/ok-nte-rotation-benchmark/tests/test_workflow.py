@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-import workflow as wf
+import workflow as wf  # noqa: E402
 
 
 class Workflow(unittest.TestCase):
@@ -65,6 +65,51 @@ class Workflow(unittest.TestCase):
             "INFO BENCH6 heavy start casts=2\nINFO Executing dodge\nINFO BENCH6 heavy end\n"
         )
         return folder
+
+    def test_service_environment_only_for_start(self):
+        self.args.wait_ready = 45
+        self.args.poll_interval = 2
+        self.args.combat_timeout = 360
+        for launched in (True, False):
+            ready = dict(pid=12, started=launched, idle=True, submitted=False, state="idle")
+            with patch.object(wf, "mcp", return_value=ready) as call:
+                data, rc = wf.start(self.args)
+                self.assertEqual(rc, 0)
+                self.assertIs(data["settings_applied"], launched)
+                self.assertFalse(data["submitted"])
+                call.assert_called_once()
+                self.assertEqual(call.call_args.args[1], "start")
+                env = call.call_args.kwargs["environment"]
+                self.assertEqual(env["OK_NTE_BENCH_UPPER_TEAM"], "6")
+                self.assertEqual(env["OK_NTE_BENCH_LOWER_TEAM"], "")
+                self.assertEqual(env["OK_NTE_BENCH_ALLOW_LEAVE_STATION"], "0")
+        self.auto.write_text('{"_enabled":true}')
+        with patch.object(wf, "mcp") as call, self.assertRaises(ValueError):
+            wf.start(self.args)
+        call.assert_not_called()
+
+    def test_distinguish_timeout_revive_and_device_failures(self):
+        path = self.run_data() / "run.log"
+        with path.open("a") as stream:
+            stream.write(
+                "INFO Nitsa:mark dead switch char timeout 10s\n"
+                "INFO planner switch_next_char (x) detected by active health change\n"
+                "INFO planner switch_next_char (x) detected by char index fallback\n"
+            )
+        report = wf.review(self.root, ["one"])
+        self.assertEqual(report["inspect_ids"], ["one"])
+        details = report["runs"][0]["diagnostics"]
+        self.assertEqual(details["alerts"], {"switch_timeout": 1})
+        self.assertEqual(details["switches"], {"health_change": 1, "index_fallback": 1})
+        with path.open("a") as stream:
+            stream.write(
+                "INFO A:mark dead not in team while revive confirm is visible\n"
+                "ERROR PostMessage failed for message 0x100: (5, 'PostMessage')\n"
+                "RuntimeError: Selected capture method is not supported by the game\n"
+            )
+        alerts = wf.review(self.root, ["one"])["runs"][0]["diagnostics"]["alerts"]
+        for key in ("revive_prompt", "input_access_denied", "capture_unsupported"):
+            self.assertEqual(alerts[key], 1)
 
     def test_team5_evidence(self):
         folder = self.run_data(upper_team=5)
@@ -234,6 +279,29 @@ class Workflow(unittest.TestCase):
             self.assertRaises(ValueError),
         ):
             wf.resume(self.args)
+
+    def test_start_cli_round_trip(self):
+        cli = self.root / "fake_cli.py"
+        cli.write_text(
+            """import json
+import os
+import sys
+assert sys.argv[3] == "start"
+assert os.environ["OK_NTE_BENCH_STATION"] == "11"
+assert os.environ["OK_NTE_BENCH_UPPER_TEAM"] == "6"
+assert os.environ["OK_NTE_BENCH_LOWER_TEAM"] == ""
+assert os.environ["OK_NTE_BENCH_ALLOW_LEAVE_STATION"] == "0"
+assert os.environ["OK_NTE_BENCH_EXIT_AFTER_UPPER"] == "1"
+print(json.dumps(dict(pid=42, started=True, submitted=False, idle=True, state="idle")))
+"""
+        )
+        args = ["--project", str(self.root), "--cli", str(cli)]
+        with redirect_stdout(io.StringIO()) as out:
+            rc = wf.main(args + ["start", "--mode", "upper", "--station", "11", "--upper", "6"])
+        self.assertEqual(rc, 0)
+        data = json.loads(out.getvalue())
+        self.assertTrue(data["settings_applied"])
+        self.assertFalse(data["submitted"])
 
     def test_cli_round_trip(self):
         self.run_data()

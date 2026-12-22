@@ -2,6 +2,29 @@
 
 路径和服务环境按 [SKILL.md](../SKILL.md) 设置。`$SkillRoot` 指向含有 `workflow.py` 的测轴技能根目录。只读复盘可直接跳到第三步。每轮在新入口和旧版 `run-task` 中任选一个。旧版加 `--wait` 时可能依次输出提交、等待两份 JSON。
 
+## 显式启动测轴服务
+
+从宿主根目录执行，先确认目标窗口和授权。仅检查时执行第一条 Python 命令即可。以下站号和上行队号为示例。
+
+```powershell
+$cli = "$HOME/.codex/skills/ok-use-ok-mcp-orchestration/scripts/mcp_cli.py"
+$flow = "$SkillRoot/scripts/workflow.py"
+.\.venv\Scripts\python.exe $cli --project . guide
+.\.venv\Scripts\python.exe $flow --project . --cli $cli start --mode upper --station 12 --upper 6 --wait-ready 60
+.\.venv\Scripts\python.exe $cli --project . preflight --check-mcp
+.\.venv\Scripts\python.exe $cli --project . assert-idle --check-mcp
+```
+
+全站使用 `--mode full` 并传不同的 `--lower`。启动前会校验本地自动战斗或固定队设置。默认 `--combat-timeout 360 --poll-interval 2`，禁止放弃已有挑战，上行完成后退站。启动成功不代表已经进站。仅申请启动服务时在这里结束。
+
+`started=true` 表示确认了本轮新进程，`settings_applied=true` 表示已传入环境，实际任务仍需核对进程内设置。已在线的服务不会被改写或替换。已有实例、冷启动超时或状态不明时先查 guide，勿重启或提交。老版本 CLI 不支持 start 时更新配套技能，或按主流程手动启动。
+
+## 先区分故障阶段
+
+离线复盘时先看启动、截图准备、按键投递、战斗、退站分别走到了哪一步。切人超时会令宿主跳过目标角色。该标记不能证明角色实际倒地。复活确认框与超时需要分别计数，必要时查看同一时段的画面。
+
+每局 `diagnostics.alerts` 统计 `input_access_denied`、`capture_unsupported`、`switch_timeout`、`revive_prompt` 与 `other_death_marker` 日志行。重复报错行不等于独立故障次数。`diagnostics.switches` 汇总血条变化和槽位回退确认次数。以上告警进入 `inspect_ids`，`accepted` 只说明验收证据满足要求。必须结合 `log_available`、通关和退站结果判断。
+
 ## 1. 预检和单次提交
 
 先记录已验证包、候选包版本和本轮唯一变量。核实授权、窗口、路线图、槽位、装备、实现和声音开关。服务启动前设置站点及预设，示例使用第 12 站、上行队伍 6、下行变量留空。上行单测须关闭常驻自动战斗，全站须关闭固定队伍。
