@@ -12,6 +12,7 @@ NUMBERS = str.maketrans("一二三四五六七八九", "123456789")
 def plan(goal):
     cards = [json.loads(f.read_text("utf8")) for f in sorted((ROOT / "teams").glob("*.json"))]
     text = re.sub(r"\s+", "", goal).translate(NUMBERS)
+    text = re.sub(r"十([1-9]?)站", lambda m: "1" + (m[1] or "0") + "站", text)
     ids = {int(x) for x in re.findall(r"(?:队伍|预设|编队)(\d+)", text)}
     ids.update(int(x) for x in re.findall(r"(\d+)队(?!伍)", text))
     for group in re.findall(r"(?:队伍|预设|编队)(\d+(?:[、,和与及/]\d+)+)", text):
@@ -30,9 +31,25 @@ def plan(goal):
     missing = sorted(ids - {c["id"] for c in matches})
     steps = []
     routes = []
-    passive = bool(
+    baseline = re.search(
+        r"(?:基线|基于|从|以)[:：]?v?(\d+\.\d+\.\d+)|v?(\d+\.\d+\.\d+)(?:为|作|当)基线", text, re.I
+    )
+    station = re.search(r"第?(\d+)站", text)
+    delegate = bool(re.search(r"(?:派|交给|让|用)codebuddy", text, re.I)) and not re.search(
+        r"(?:别|不|不要)(?:派|交给|让|用)codebuddy", text, re.I
+    )
+    scope = re.sub(r"(?:不要|别|不)(?:改宿主|推送|改轴|改代码|改配置)", "", text)
+    if re.search("实跑|验轴|测轴|实机验证|跑1局|跑1遍", text):
+        scope = scope.replace("暂停改轴", "")
+    review_only = bool(re.search("仅复盘|只复盘|只分析|仅分析|仅查看|只看", text)) or (
+        "复盘" in text and not re.search("再跑|复跑|重新验轴|改完|跑完|验轴后", text)
+    )
+    resume = bool(re.search("续查|刚才那局|上次那局|继续等待", text))
+    passive = review_only or bool(
         re.search(
-            "暂停|停止|不测|不跑|不动|不要|只写|只读|离线|别动|别跑|不实机|不进游戏|先别", text
+            "暂停|停止|不测|不跑|不动|不要|只写|只读|离线|别动|别跑|不实机|不进游戏|先别"
+            "|不提交|禁止提交|不执行|不启动|别测|别提交|别派|别让|不派|不让|仅预检|只预检|不验轴|别验轴|禁止验轴|禁止实机|禁止运行",
+            scope,
         )
     )
     skill_text = re.sub(r"[a-zA-Z]{2,}", "", text).upper()
@@ -58,13 +75,14 @@ def plan(goal):
         matches = []
     if passive:
         steps.append("禁止提交和游戏输入")
-    if re.search("复盘|日志|历史|对比|上次|继续|迭代", text):
+    if re.search("复盘|日志|历史|对比|上次|继续|迭代|失败", text):
         routes.append("ok-nte-rotation-benchmark/scripts/workflow.py review")
         steps.append("按原运行 ID 复核终态和证据。跨阵容只并列展示")
     writing = bool(re.search("写|编轴|优化|迭代|改轴", text)) and not re.search(
-        "暂停|只读|停止|不要写|别写|不写", text
+        "暂停|只读|停止|不要写|别写|不写|不改轴|不要改轴|别改轴|不改代码|不要改代码|别改代码", text
     )
-    if not passive and re.search("继续|续查|上次那局", text):
+    writing = writing and not review_only and not resume
+    if not passive and (resume or ("继续" in text and not writing)):
         routes.append("ok-use-ok-mcp-orchestration/scripts/mcp_cli.py guide")
         steps.append("先找原任务 ID 并核对所属实例。原任务未确认前禁止提交")
     profile = bool(re.search("角色档案|角色页|采集|卡带|觉醒节点|被动技能|角色特性", text))
@@ -74,32 +92,64 @@ def plan(goal):
             steps.append("先确认角色、窗口与空闲状态, 在已授权范围内采集全页并复核")
         routes.append("ok-nte-inspect-loadout/scripts/character_profile.py")
         steps.append("按槽建档或检索本地档案, 逐项读图核对后再复用")
-    if (skill or writing or re.search("倍率|机制|技能|配装", text)) and "离线" not in text:
+    if (skill or writing or re.search("倍率|机制|技能|配装", text)) and not (
+        "离线" in text or review_only or resume
+    ):
         routes.append("ok-nte-rotation-authoring/scripts/skill_lookup.py")
         if not profile and not passive and re.search("我|实装|当前|游戏内|配装", text):
             routes.append("ok-nte-inspect-loadout/scripts/inspect_loadout.py")
         steps.append("写轴技能查公开分级数据。需要实装值时核对同角色同等级的异能描述与属性")
     if writing:
+        steps.append("先读目标宿主 BaseChar.py 和 combat-planner.md, 再核对绑定实现与候选父版")
         routes.append("ok-nte-rotation-authoring/scripts/validate_package.py")
         steps.append("确认四槽与父版本, 只改一项, 静态验包和字节比对")
     if (
-        re.search("测轴|验轴|迭代|复跑" if profile else "实机|测轴|验轴|迭代|复跑", text)
+        re.search(
+            "测轴|验轴|复跑"
+            if profile
+            else "实机验证|实机跑|实机测试|实跑|测轴|验轴|复跑|跑1局|跑1遍|实机验收",
+            text,
+        )
         and not passive
-        and not re.search("续查|刚才那局|上次那局", text)
+        and not resume
+        and not missing
+        and len(matches) == 1
+        and not (station and not 1 <= int(station[1]) <= 12)
     ):
         routes.extend(
             [
+                "ok-nte-rotation-benchmark/scripts/workflow.py doctor live",
                 "ok-use-ok-mcp-orchestration/scripts/mcp_cli.py guide",
                 "ok-nte-rotation-benchmark/scripts/workflow.py submit",
             ]
         )
         steps.append("授权范围内先 guide 与现场核对, 再预检。已有 ID 只续查, 不重投")
         steps.append("核对每局退站、HUD、分支和声音打断。按阈值选版并还原临时设置")
+    if delegate and any(r.endswith(" submit") for r in routes):
+        steps.append("若获执行授权由 CodeBuddy 单独提交一次, 父 Agent 按 ID 只读复核")
+    if missing or len(matches) > 1:
+        steps.append("先核对编号和槽位冲突, 不自动选队")
+    if station and not 1 <= int(station[1]) <= 12:
+        steps.append("站点超出 1-12, 核对站点")
     if not steps:
         steps.append("只读查询队伍卡与经验")
     return {
         "mode": "plan_only",
         "submitted": False,
+        "intent": {
+            "write_rotation": writing,
+            "baseline_version": (baseline[1] or baseline[2]) if baseline else None,
+            "station": int(station[1]) if station else None,
+            "mode": "full" if "全站" in text else "upper" if "上行" in text else None,
+            "delegate": "CodeBuddy" if delegate else None,
+            "execution": (
+                "resume_only"
+                if resume and not passive
+                else "preflight_only"
+                if any(r.endswith(" submit") for r in routes)
+                else "no_submit"
+            ),
+        },
         "missing_ids": missing,
         "confirm_slots": bool(missing) or len(matches) != 1 or len(ids) > 1,
         "routes": list(dict.fromkeys(routes)),
@@ -111,7 +161,27 @@ def plan(goal):
     }
 
 
+def brief(result):
+    """Show the requested trial and latest finding without dumping every past run."""
+    version = result["intent"]["baseline_version"]
+    teams = []
+    for team in result["teams"]:
+        trials = team.get("trials", [])
+        summary = {k: team[k] for k in ("id", "slots", "version", "route")}
+        summary["latest_trial"] = trials[-1] if trials else None
+        if version:
+            source = next((t for t in trials if t["version"] == version), None)
+            if source is None and team["version"] == version:
+                source = {"version": version, "hud": team["hud_seconds"]}
+            summary["baseline_record"] = source
+        teams.append(summary)
+    return {**result, "teams": teams}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("goal", help="例如 只读复盘队伍5 或 查黯星队")
-    print(json.dumps(plan(parser.parse_args().goal), ensure_ascii=False, indent=2))
+    parser.add_argument("--brief", action="store_true", help="仅保留指定基线及最新实验")
+    args = parser.parse_args()
+    result = plan(args.goal)
+    print(json.dumps(brief(result) if args.brief else result, ensure_ascii=False, indent=2))

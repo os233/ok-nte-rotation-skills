@@ -47,7 +47,15 @@ def idle(args, *extra):
     result = mcp(args, "assert-idle", "--check-mcp", *extra)
     if result.get("idle") is not True or result.get("mcp_reachable") is not True:
         raise ValueError("MCP not confirmed idle")
+    if getattr(args, "expected_latest", None) is not None:
+        if "latest_run" not in result or latest_id(result) != args.expected_latest:
+            raise ValueError("MCP records changed since handoff; inspect guide before submitting")
     return result["connection"]["pid"]
+
+
+def latest_id(runs):
+    latest = runs.get("latest_run")
+    return run_id(latest["run_id"]) if latest else "."
 
 
 def validate_plan(args):
@@ -105,6 +113,7 @@ def preflight(args):
         raise ValueError("MCP instance changed")
     return {
         "pid": pid,
+        "latest_id": latest_id(ready.get("runs", {})),
         "mode": args.mode,
         "station": args.station,
         "upper_team": args.upper,
@@ -114,6 +123,9 @@ def preflight(args):
 
 def submit(args):
     plan = preflight(args)
+    expected_pid = getattr(args, "expected_pid", None)
+    if expected_pid is not None and plan["pid"] != expected_pid:
+        raise ValueError("MCP instance changed since handoff")
     if not args.execute:
         return {**plan, "state": "ready", "submitted": False}
     name = "run_upper_benchmark.py" if args.mode == "upper" else "run_full_station_benchmark.py"
@@ -206,20 +218,29 @@ def reasons(data):
     return issues
 
 
-def review(root, ids, baseline=None, threshold=DEFAULT_ROLLBACK_SECONDS):
+def review(root, ids, baseline=None, threshold=DEFAULT_ROLLBACK_SECONDS, *, diagnostic=False):
     if len(set(ids + ([baseline] if baseline else []))) != len(ids) + bool(baseline):
         raise ValueError("duplicate run ID")
     runs = []
     failures = {}
+    reference = None
     for rid in ([baseline] if baseline else []) + ids:
         data = summarize(root / "logs/mcp" / run_id(rid), require_id=True)
+        if diagnostic and rid != baseline:
+            data["diagnostic"] = True
         problems = reasons(data)
-        if runs:
-            problems.extend(compare(runs[0], data)["reasons"])
+        if data["diagnostic"] and rid == baseline:
+            problems.append("diagnostic baseline")
+        if not data["diagnostic"]:
+            if reference is None:
+                reference = data
+            else:
+                problems.extend(compare(reference, data)["reasons"])
         if problems:
             failures[rid] = sorted(set(problems))
         runs.append(data)
     report = {"accepted": not failures, "reasons": failures, "runs": runs}
+    report["diagnostic_ids"] = [r["run_id"] for r in runs if r["diagnostic"]]
     report["inspect_ids"] = [
         run["run_id"]
         for run in runs
@@ -232,7 +253,10 @@ def review(root, ids, baseline=None, threshold=DEFAULT_ROLLBACK_SECONDS):
     ]
     if failures:
         return report
-    samples = runs[1:] if baseline else runs
+    samples = [r for r in runs if r["run_id"] != baseline and not r["diagnostic"]]
+    if not samples:
+        report["recommendation"] = "diagnostic_only"
+        return report
     times = [run["hud_seconds"] for run in samples]
     report["hud"] = {
         "count": len(times),
@@ -245,13 +269,14 @@ def review(root, ids, baseline=None, threshold=DEFAULT_ROLLBACK_SECONDS):
         deltas = [compare(runs[0], run)["delta"] for run in samples]
         report["delta"] = deltas
         report["rollback_ids"] = [
-            rid for rid, delta in zip(ids, deltas) if delta["hud_seconds"] >= threshold
+            run["run_id"] for run, delta in zip(samples, deltas)
+            if delta["hud_seconds"] >= threshold
         ]
         report["threshold_seconds"] = threshold
         difference = median(times) - runs[0]["hud_seconds"]
         if report["rollback_ids"]:
             report["recommendation"] = "rollback"
-        elif report["inspect_ids"]:
+        elif set(report["inspect_ids"]) - set(report["diagnostic_ids"]):
             report["recommendation"] = "inspect"
         elif len(times) < 2 or abs(difference) <= runs[0]["poll_interval"]:
             report["recommendation"] = "repeat"
@@ -338,12 +363,15 @@ def main(argv=None):
         command.add_argument("--upper", type=int, choices=range(1, 7), required=True)
         command.add_argument("--lower", type=int, choices=range(1, 7))
     plan.add_argument("--execute", action="store_true")
+    plan.add_argument("--expected-latest", help="last record from preflight or .")
+    plan.add_argument("--expected-pid", type=int, help="reject a changed MCP instance")
     wait = commands.add_parser("resume")
     wait.add_argument("run_id")
     wait.add_argument("--timeout", type=int, default=1200)
     report = commands.add_parser("review")
     report.add_argument("ids", nargs="+")
     report.add_argument("--baseline")
+    report.add_argument("--diagnostic", action="store_true", help="evidence only, no speed vote")
     report.add_argument("--rollback-seconds", type=float, default=DEFAULT_ROLLBACK_SECONDS)
     args = parser.parse_args(argv)
     args.project = args.project.resolve()
@@ -367,7 +395,10 @@ def main(argv=None):
         else:
             if not math.isfinite(args.rollback_seconds) or args.rollback_seconds <= 0:
                 raise ValueError("positive rollback threshold required")
-            data = review(args.project, args.ids, args.baseline, args.rollback_seconds)
+            data = review(
+                args.project, args.ids, args.baseline, args.rollback_seconds,
+                diagnostic=args.diagnostic,
+            )
             code = 0 if data["accepted"] else 4
     except (OSError, ValueError, KeyError, TypeError) as exc:
         data = {"error": str(exc) if type(exc) is ValueError else type(exc).__name__}

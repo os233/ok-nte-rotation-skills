@@ -120,6 +120,8 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
         "total", "q1", "q1_zero_e", "second_e", "limit", "skip_wait",
         "extended", "extended_with_e", "extended_zero_e",
     ), 0)
+    handoff = {"third_age": [], "prehold_wait": [], "steady": 0, "consumed": 0, "timeout": 0}
+    diagnostic = False
     pending_extension = False
     chains = Counter()
     holding = False
@@ -148,6 +150,15 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
                     used_normals = int(chain[3]) > 0
                     chains["with_normals"] += int(used_normals)
                     chains["second_e_after_normals"] += int(used_normals and casts >= 2)
+            if "BENCH6 diagnostic mask Q" in line or "BENCH_DIAGNOSTIC=True" in line:
+                diagnostic = True
+            if event := re.search(r"BENCH6 third_age=(\d+\.\d+) prehold_wait=(\d+\.\d+)", line):
+                handoff["third_age"].append(float(event[1]))
+                handoff["prehold_wait"].append(float(event[2]))
+            elif "BENCH6 third=steady" in line:
+                handoff["steady"] += 1
+            elif event := re.search(r"BENCH6 no_q consumed=(True|False)\b", line):
+                handoff["consumed" if event[1] == "True" else "timeout"] += 1
             if "BENCH6 1.0.10 extend initial E wait" in line:
                 team6["extended"] += 1
                 pending_extension = True
@@ -270,6 +281,8 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
         "exited_to_platform": result.get("exited_to_platform"),
         "hud_diagnostics": dict(diagnostics),
         "team6": team6 if any(team6.values()) else None,
+        "diagnostic": diagnostic,
+        "handoff": handoff if any(handoff.values()) else None,
         "chains": dict(chains) or None,
         "heavy": heavy if heavy["started"] or heavy["ended"] else None,
         "station_incomplete": incomplete,

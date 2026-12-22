@@ -38,6 +38,59 @@ class Wishes(unittest.TestCase):
         offline = wish.plan("离线查角色档案")["routes"]
         self.assertEqual(offline, ["ok-nte-inspect-loadout/scripts/character_profile.py"])
 
+    def test_scope_and_delegation(self):
+        goal = "暂停改轴, 派CodeBuddy用现有队伍六第12站上行实跑一局, 不推送"
+        intent = wish.plan(goal)["intent"]
+        self.assertFalse(intent["write_rotation"])
+        self.assertEqual(intent["station"], 12)
+        self.assertEqual(intent["delegate"], "CodeBuddy")
+        self.assertEqual(intent["execution"], "preflight_only")
+        result = wish.plan("继续迭代队伍6, 以1.0.13为基线, 不要改宿主, 派codebuddy实机验轴")
+        self.assertTrue(result["intent"]["write_rotation"])
+        self.assertEqual(result["intent"]["baseline_version"], "1.0.13")
+        self.assertTrue(any(r.endswith(" submit") for r in result["routes"]))
+        self.assertFalse(result["submitted"])
+        self.assertEqual(wish.plan("继续刚才那局验轴")["intent"]["execution"], "resume_only")
+
+    def test_no_implicit_execution(self):
+        for goal in (
+            "仅复盘队伍6上次实机验轴失败, 不提交",
+            "暂停自动轴, 只读复盘队伍6",
+            "队伍6继续迭代",
+            "队伍6不要验轴",
+            "队伍6和5实机验轴",
+            "第13站队伍6验轴",
+            "队伍99实机验轴",
+            "队伍6别让CodeBuddy验轴",
+            "队伍6只预检不提交",
+            "暂停改轴, 队伍6实机验轴但不进游戏",
+            "只写队伍6不跑",
+        ):
+            with self.subTest(goal=goal):
+                result = wish.plan(goal)
+                self.assertFalse(any(r.endswith(" submit") for r in result["routes"]))
+        self.assertIsNone(wish.plan("别派CodeBuddy验轴")["intent"]["delegate"])
+
+    def test_brief_separates_baseline_and_latest(self):
+        result = wish.brief(wish.plan("第12站上行队伍6以1.0.13为基线"))
+        card = result["teams"][0]
+        self.assertEqual(result["intent"]["mode"], "upper")
+        self.assertEqual(card["baseline_record"]["version"], "1.0.13")
+        self.assertNotIn("trials", card)
+        self.assertIsNone(wish.brief(wish.plan("队伍6基线9.9.9"))["teams"][0]["baseline_record"])
+
+    def test_plain_language_station_and_review(self):
+        result = wish.plan("暂停改轴, 用队伍六第十二站上行跑一遍")
+        self.assertEqual(result["intent"]["station"], 12)
+        self.assertEqual(result["intent"]["execution"], "preflight_only")
+        for goal in (
+            "复盘队伍6上次验轴失败",
+            "队伍6别验轴",
+            "队伍6禁止实机验证",
+            "第十三站队伍6验轴",
+        ):
+            self.assertEqual(wish.plan(goal)["intent"]["execution"], "no_submit")
+
     def test_cards(self):
         cards = wish.plan("队伍列表")["teams"]
         self.assertEqual(len({c["id"] for c in cards}), len(cards))

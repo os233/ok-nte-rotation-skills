@@ -153,6 +153,51 @@ class Workflow(unittest.TestCase):
         self.assertEqual(data["chains"]["with_normals"], 2)
         self.assertEqual(data["chains"]["second_e_after_normals"], 1)
 
+    def test_diagnostic_never_votes_on_speed(self):
+        self.run_data("base")
+        self.run_data("normal")
+        folder = self.run_data("probe", hud_last="08:44")
+        with (folder / "run.log").open("a") as stream:
+            stream.write("BENCH6 third_age=0.281 prehold_wait=0.519\n")
+            stream.write("BENCH6 diagnostic mask Q ready=None\n")
+            stream.write("BENCH6 no_q consumed=True\nBENCH6 no_q consumed=False\n")
+        report = wf.review(self.root, ["normal", "probe"], "base")
+        self.assertEqual(report["diagnostic_ids"], ["probe"])
+        self.assertEqual(report["hud"]["count"], 1)
+        self.assertEqual(report["rollback_ids"], [])
+        self.assertEqual(report["recommendation"], "repeat")
+        evidence = report["runs"][-1]["handoff"]
+        self.assertEqual(evidence["prehold_wait"], [0.519])
+        self.assertEqual((evidence["consumed"], evidence["timeout"]), (1, 1))
+        self.assertIsNone(report["runs"][0]["handoff"])
+        self.run_data("other", upper_team=5)
+        mixed = wf.review(self.root, ["probe", "other"])
+        self.assertTrue(mixed["accepted"])
+        self.assertEqual(mixed["hud"]["count"], 1)
+        only = wf.review(self.root, ["probe"], "base")
+        self.assertEqual(only["recommendation"], "diagnostic_only")
+        self.assertNotIn("hud", only)
+        self.assertFalse(wf.review(self.root, ["normal"], "probe")["accepted"])
+
+    def test_explicit_diagnostic_and_pid_guard(self):
+        self.run_data()
+        self.assertEqual(wf.review(self.root, ["one"], diagnostic=True)["diagnostic_ids"], ["one"])
+        self.args.execute = True
+        self.args.expected_pid = 42
+        with patch.object(wf, "preflight", return_value={"pid": 43}), patch.object(wf, "mcp") as m:
+            with self.assertRaisesRegex(ValueError, "instance"):
+                wf.submit(self.args)
+            m.assert_not_called()
+
+    def test_new_terminal_record_blocks_reused_handoff(self):
+        self.args.execute = True
+        self.args.expected_latest = "old"
+        current = dict(self.ready, latest_run={"run_id": "new", "status": "succeeded"})
+        with patch.object(wf, "mcp", return_value=current) as call:
+            with self.assertRaisesRegex(ValueError, "records changed"):
+                wf.submit(self.args)
+            self.assertNotIn("run-task", [c.args[1] for c in call.call_args_list])
+
     def test_single_json_review(self):
         self.run_data("base", hud_last="08:56")
         self.run_data()

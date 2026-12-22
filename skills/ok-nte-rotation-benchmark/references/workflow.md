@@ -72,3 +72,20 @@ $flow = Join-Path $SkillRoot 'scripts/workflow.py'
 3. 候选不足两局或中位差不超过轮询间隔时提示 `repeat`。其他情况按中位数给出 `candidate` 或 `keep_baseline`。
 
 退出码 0 表示命令完成，仍要看建议。2 表示参数、文件、服务或状态检查失败。3 表示仍需续查。4 表示运行失败或证据未通过。脚本不自动重投、安装或回滚。
+
+## 单次委派和诊断复盘
+
+预检不带 `--execute`。从返回的 `pid` 和 `latest_id` 生成一次性委派参数，空记录用点号。沿用本次确认的站点和上下行参数。下面的数组由执行者使用一次，父 Agent 不再执行。
+
+```powershell
+$job = @('submit','--mode','upper','--station','12','--upper','6')
+$ready = & $ProjectPython $flow --project . --cli $cli @job | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $ready.state -ne 'ready') { throw 'Preflight failed' }
+$once = $job + @('--expected-pid', $ready.pid, '--expected-latest', $ready.latest_id, '--execute')
+```
+
+实例变化或已有新记录时，回到 guide 核查。两项检查不能代替唯一提交人，也不能保证并发互斥。收到 ID 后用 `resume ID`，不靠轮询日志末行判断完成。状态仍在运行即使已经有退站文字也要等终态，最后核对站台和恢复状态。
+
+对临时屏蔽技能、强制触发分支或改变采样条件的实验单独运行 `review ID --diagnostic`。脚本也会识别 `BENCH_DIAGNOSTIC=True` 和历史的 `BENCH6 diagnostic mask Q`。没有标记时由 Agent 主动指定。诊断局仍检查成功、退站和证据，排除于速度统计和回退投票之外，不能用作比较基线。`accepted` 表示证据通过校验，不代表提速或可以发布。单场授权在完成一场后结束，即使建议重复也不自动重跑。
+
+队伍 6 复盘先看 `handoff` 的白闪时长、补等、稳定满标和无 Q 消耗或超时次数。未采到白闪不能推断它在何时出现。区分调用次数、发键、实际释放、跳字、资源消耗与切人确认。用同一时间轴对齐日志和裁剪帧。旧实验中满标可早于第三段命中，松手后仍有尾伤。不要把一组角色的时间阈值推广给其他队伍。
