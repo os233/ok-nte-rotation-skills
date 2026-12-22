@@ -115,11 +115,15 @@ class Summary(unittest.TestCase):
     def test_full(self):
         half = {"hud_first": "09:59", "hud_last": "09:40", "hud_sample_count": 2}
         result = dict(station=1, status="station_cleared", upper=half,
-                      lower=dict(half, hud_first="09:30", hud_last="09:10"))
+                      lower=dict(half, hud_first="09:30", hud_last="09:10",
+                                 entry_sec=8, settlement_sec=3, settlement_hud="09:09"))
         self.status.write_text(json.dumps(dict(state="completed", result=result)))
         self.log.touch()
         data = sb.summarize(self.folder)
         self.assertEqual(data["hud_seconds"], 49)
+        lower = data["halves"]["lower"]
+        self.assertEqual((lower["entry_sec"], lower["settlement_sec"]), (8, 3))
+        self.assertEqual(lower["settlement_hud"], "09:09")
         self.assertEqual(sb.compare(data, data)["delta"]["halves"]["upper"]["hud_seconds"], 0)
         self.assertFalse(sb.compare(data, dict(data, station=None))["comparable"])
         self.assertEqual(sb._resolve_dir(Path("id"), project=ROOT), ROOT / "logs/mcp/id")

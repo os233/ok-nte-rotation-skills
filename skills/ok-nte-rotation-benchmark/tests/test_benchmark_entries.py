@@ -64,6 +64,46 @@ class Entries(unittest.TestCase):
                 task.leave_station_if_inside()
                 Host.leave_station_if_inside.assert_called_once()
 
+    def test_full_timing_separates_entry_and_settlement(self):
+        module = load(ENTRIES[0])
+        task = module["Task"]()
+        task.clock = Mock()
+        task.clock.now.side_effect = [10, 14, 30, 32, 41, 50, 53]
+        task._halves = {side: module["_Half"]() for side in ("upper", "lower")}
+        task._current_half = "upper"
+        task._timeout = 360
+        task._lower_handoff = False
+        task.sound_action_seq = 0
+        task.chars = []
+        task.log_info = Mock()
+        task._sample_timer = Mock()
+        task.next_frame = Mock()
+        task.read_station_timer = Mock(side_effect=["06:57", "06:57"])
+
+        def fight():
+            task.combat_once()
+            task._enter_lower()
+            task.combat_once()
+            task._halves["lower"].tail = ["06:59"]
+
+        with patch.object(Host, "fight_station", create=True, side_effect=fight), patch.object(
+            Host, "combat_once", create=True
+        ):
+            task.fight_station()
+        self.assertEqual(task._halves["upper"].result()["entry_sec"], 4)
+        lower = task._halves["lower"].result()
+        self.assertEqual((lower["entry_sec"], lower["elapsed_sec"]), (9, 9))
+        self.assertEqual(lower["settlement_sec"], 3)
+        self.assertEqual(lower["hud_last"], "06:59")
+        self.assertEqual(lower["settlement_hud"], "06:57")
+
+    def test_unstable_settlement_is_unknown(self):
+        task = load(ENTRIES[0])["Task"]()
+        task.next_frame = Mock()
+        for pair in [("06:58", "06:57"), ("01:16", "01:16"), ("06:70", "06:70")]:
+            task.read_station_timer = Mock(side_effect=pair)
+            self.assertIsNone(task._read_settlement_timer("06:59"))
+
     def test_samples(self):
         half = load(ENTRIES[0])["_Half"]()
         half.first = "10:00"
@@ -76,6 +116,7 @@ class Entries(unittest.TestCase):
 
     def test_lower_failure(self):
         task = load(ENTRIES[0])["Task"]()
+        task.clock = Mock()
         task.config = original = {"keep": True}
         task.STATION_MAX_SECONDS = 600
         task.CONF_ROUTE, task.CONF_UPPER_TEAM, task.CONF_LOWER_TEAM = "route", "upper", "lower"
@@ -109,7 +150,7 @@ class Entries(unittest.TestCase):
         task.sound_action_seq = 0
         task.chars = [SimpleNamespace(char_id="known")]
         task.clock = Mock()
-        task.clock.now.side_effect = [0, 12]
+        task.clock.now.side_effect = [0, 3, 15]
         task.read_station_line = Mock(side_effect=[None, "上行线", "上行线", lower])
         task.wait_until = lambda predicate, **kwargs: predicate()
         task.run_station = Mock(side_effect=lambda *args, **kwargs: task.fight_station())
@@ -146,6 +187,7 @@ class Entries(unittest.TestCase):
 
                 task.combat_once.side_effect = combat
                 result = task.run()
+                self.assertEqual(result["entry_sec"], 3)
                 self.assertEqual(result["hud_first"], expected[0])
                 self.assertEqual(result["hud_last"], expected[-1])
                 self.assertEqual(result["hud_samples_tail"], expected)

@@ -23,6 +23,11 @@ class _Half:
         self.sample_count = 0
         self.tail = []
         self.elapsed = 0.0
+        self.entered_at = None
+        self.entry_sec = None
+        self.ended_at = None
+        self.settlement_sec = None
+        self.settlement_hud = None
         self.actions = 0
         self.loaded = []
         self.poll = None
@@ -42,6 +47,9 @@ class _Half:
             "hud_last": last,
             "hud_seconds": seconds,
             "elapsed_sec": round(self.elapsed, 2),
+            "entry_sec": self.entry_sec,
+            "settlement_sec": self.settlement_sec,
+            "settlement_hud": self.settlement_hud,
             "sound_actions": self.actions,
             "loaded_chars": self.loaded,
             "hud_samples_tail": self.tail,
@@ -158,9 +166,31 @@ class Task(TracklessRealmTask):
                 label = "ELAPSED" if key == "elapsed_sec" else key.upper()
                 self.log_info(f"BENCH_{name.upper()}_{label}={value}")
 
+    def _read_settlement_timer(self, last):
+        if not last:
+            return None
+        value = self.read_station_timer()
+        if not value or value[-2:] > "59":
+            return None
+        delta = (int(last[:2]) - int(value[:2])) * 60 + int(last[3:]) - int(value[3:])
+        if not 0 <= delta <= 10:
+            return None
+        self.next_frame()
+        return value if self.read_station_timer() == value else None
+
+    def fight_station(self):
+        self._halves["upper"].entered_at = self.clock.now()
+        super().fight_station()
+        lower = self._halves["lower"]
+        if lower.ended_at is not None:
+            lower.settlement_sec = round(self.clock.now() - lower.ended_at, 2)
+            if lower.tail:
+                lower.settlement_hud = self._read_settlement_timer(lower.tail[-1])
+
     def _enter_lower(self):
         if self._current_half == "upper" and not self._sampling:
             self._current_half = "lower"
+            self._halves["lower"].entered_at = self.clock.now()
             self._log_half("upper")
 
     def info_set(self, key, value):
@@ -180,6 +210,8 @@ class Task(TracklessRealmTask):
         if remaining <= 0:
             raise RoundAbort(f"{self._current_half} combat timeout")
         start = self.clock.now()
+        if half.entry_sec is None and half.entered_at is not None:
+            half.entry_sec = round(start - half.entered_at, 2)
         seq_start = self.sound_action_seq
         executor = self.executor
         job = executor.current_job
@@ -201,7 +233,8 @@ class Task(TracklessRealmTask):
         finally:
             self._combat_executor = None
             self._sampling = False
-            half.elapsed += self.clock.now() - start
+            half.ended_at = self.clock.now()
+            half.elapsed += half.ended_at - start
             half.actions += self.sound_action_seq - seq_start
             half.loaded = [(type(c).__name__, type(c).__module__) for c in self.chars]
             if self._lower_handoff:

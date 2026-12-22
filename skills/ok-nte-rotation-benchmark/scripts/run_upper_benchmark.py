@@ -130,6 +130,7 @@ class Task(TracklessRealmTask):
             self._tail.append(value)
 
     def fight_station(self):
+        entered_at = self.clock.now()
         if not self.wait_until(
             lambda: self.read_station_line() == "上行线",
             time_out=self.HALF_SWITCH_WAIT,
@@ -163,6 +164,7 @@ class Task(TracklessRealmTask):
             self._combat_executor = _CombatExecutorView(executor, job)
         self._sampling = True
         start = self.clock.now()
+        self._entry_sec = round(start - entered_at, 2)
         try:
             self._sample_timer()
             self.combat_once(wait_combat_time=5, max_combat_time=self._timeout)
@@ -285,6 +287,7 @@ class Task(TracklessRealmTask):
                 "sound_actions": self.sound_action_seq,
                 "hud_sample_count": self._sample_count,
                 "elapsed_sec": self._elapsed,
+                "entry_sec": self._entry_sec,
                 "hud_first": self._first,
                 "hud_last": self._tail[-1] if self._tail else None,
                 "hud_samples_tail": list(self._tail),

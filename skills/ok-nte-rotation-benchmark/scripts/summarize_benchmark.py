@@ -68,6 +68,9 @@ def summarize_half(record, log):
         "hud_sample_count": half.get("hud_sample_count"),
         "hud_seconds": hud_duration(first, last, half.get("hud_sample_count")),
         "elapsed_sec": half.get("elapsed_sec"),
+        "entry_sec": half.get("entry_sec"),
+        "settlement_sec": half.get("settlement_sec"),
+        "settlement_hud": half.get("settlement_hud"),
         "sound_actions": half.get("sound_actions"),
         "loaded_chars": half.get("loaded_chars"),
     }
@@ -317,6 +320,7 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
         "diagnostics": {"alerts": dict(alerts), "switches": dict(switches)},
         "log_available": available,
         "elapsed_sec": elapsed_sec,
+        "entry_sec": result.get("entry_sec"),
         **({"halves": halves} if halves else {}),
         "mcp_wall_sec": wall,
         "loaded_chars": result.get("loaded_chars", loaded),
@@ -351,6 +355,7 @@ def display(data):
     print(f"elapsed_sec: {_fmt(data['elapsed_sec'])} / mcp_wall_sec: {_fmt(data['mcp_wall_sec'])}")
     if "halves" not in data:
         print(f"LOADED_CHARS: {_fmt(data['loaded_chars'])}")
+        print(f"entry_sec: {_fmt(data.get('entry_sec'))}")
     for side, half in data.get("halves", {}).items():
         hud = half["hud_seconds"]
         elapsed = half["elapsed_sec"]
@@ -358,8 +363,12 @@ def display(data):
         runtime = f"{elapsed}s" if elapsed is not None else "n/a"
         print(
             f"{side}: HUD {_fmt(half['hud_first'])} -> {_fmt(half['hud_last'])} ({duration}) "
-            f"/ elapsed {runtime} / sound {_fmt(half['sound_actions'])}"
+            f"/ entry_sec {_fmt(half['entry_sec'])} / elapsed {runtime} "
+            f"/ sound {_fmt(half['sound_actions'])}"
         )
+        if side == "lower":
+            print(f"  settlement_sec: {_fmt(half['settlement_sec'])} "
+                  f"/ settlement_hud: {_fmt(half['settlement_hud'])}")
         print(f"  {side} LOADED_CHARS: {_fmt(half['loaded_chars'])}")
     print(f"sound: {_fmt(data['sound'])} / executed: {_fmt(data['sound_actions'])}")
     print(f"planner actions: {_fmt(data['total_actions'])}")
