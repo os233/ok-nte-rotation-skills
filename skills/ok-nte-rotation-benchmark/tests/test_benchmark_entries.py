@@ -114,6 +114,25 @@ class Entries(unittest.TestCase):
         half.sample_count = 2
         self.assertEqual(half.result()["hud_seconds"], 15)
 
+    def test_station_exit_requires_platform_after_loading(self):
+        task = load(ENTRIES[0])["Task"]()
+        task.clock = Mock()
+        task.clock.now.side_effect = [21, 29, 40]
+        task.exit_run = Mock()
+        task.read_wave = Mock(return_value=None)
+        task.read_station_line = Mock(return_value=None)
+        task.is_in_team = Mock(side_effect=[False, True, True])
+        task.is_route_panel_open = Mock(return_value=False)
+        task.is_prep_open = Mock(return_value=False)
+        task.wait_until = lambda condition, **kw: any(condition() for _ in range(3))
+        task.log_info = Mock()
+        self.assertEqual(task._exit_to_platform(), 8)
+        task.exit_run.assert_called_once_with()
+        task.is_in_team = Mock(return_value=True)
+        task.read_station_line.return_value = "下行线"
+        with self.assertRaisesRegex(RuntimeError, "platform"):
+            task._exit_to_platform()
+
     def test_lower_failure(self):
         task = load(ENTRIES[0])["Task"]()
         task.clock = Mock()

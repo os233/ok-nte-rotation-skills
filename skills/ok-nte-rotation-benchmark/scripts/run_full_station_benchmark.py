@@ -243,6 +243,27 @@ class Task(TracklessRealmTask):
             raise RoundAbort("Half combat timeout")
         return result
 
+    def _exit_to_platform(self):
+        start = self.clock.now()
+        self.exit_run()
+        stable = 0
+
+        def at_platform():
+            nonlocal stable
+            visible = (
+                self.is_in_team() and not self.is_route_panel_open() and not self.is_prep_open()
+                and not self.read_station_line() and self.read_wave() is None
+            )
+            stable = stable + 1 if visible else 0
+            return stable >= 2
+
+        if not self.wait_until(at_platform, time_out=10, raise_if_not_found=False):
+            self.log_info("EXITED_TO_PLATFORM=False")
+            raise RuntimeError("Return to platform unconfirmed after station clearance")
+        elapsed = round(self.clock.now() - start, 2)
+        self.log_info(f"EXITED_TO_PLATFORM=True exit_sec={elapsed}")
+        return elapsed
+
     def leave_station_if_inside(self):
         # The host can also call this hook during navigation recovery.
         if os.getenv("OK_NTE_BENCH_ALLOW_LEAVE_STATION", "0") == "1":
@@ -320,8 +341,11 @@ class Task(TracklessRealmTask):
                 raise RoundAbort("Missing combat data for one or both halves")
             self._log_half("lower")
             self.log_info(f"BENCH_SOUND_ACTIONS={upper.actions + lower.actions}")
+            exit_sec = self._exit_to_platform()
             return {
                 "status": "station_cleared",
+                "exited_to_platform": True,
+                "exit_sec": exit_sec,
                 "mode": "full",
                 "combat_timeout": timeout,
                 "poll_interval": interval,

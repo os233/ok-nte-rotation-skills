@@ -320,6 +320,12 @@ class Workflow(unittest.TestCase):
         report = wf.review(self.root, ["one"])
         self.assertTrue(report["accepted"])
         self.assertEqual(report["hud"]["mean"], 119)
+        self.run_data(**full, lower=dict(half, hud_first="08:56", hud_last="08:00"),
+                      exited_to_platform=None)
+        self.assertTrue(wf.review(self.root, ["one"])["accepted"])
+        self.run_data(**full, lower=dict(half, hud_first="08:56", hud_last="08:00"),
+                      exited_to_platform=False, exit_sec=10)
+        self.assertFalse(wf.review(self.root, ["one"])["accepted"])
 
     def test_preflight_only_and_guards(self):
         with patch.object(wf, "mcp", return_value=self.ready) as call:

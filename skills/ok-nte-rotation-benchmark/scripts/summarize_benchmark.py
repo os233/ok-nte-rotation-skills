@@ -301,6 +301,7 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
         "poll_interval": result.get("poll_interval"),
         "combat_timeout": result.get("combat_timeout"),
         "exited_to_platform": result.get("exited_to_platform"),
+        "exit_sec": result.get("exit_sec"),
         "hud_diagnostics": dict(diagnostics),
         "team6": team6 if any(team6.values()) else None,
         "diagnostic": diagnostic,
@@ -353,6 +354,8 @@ def display(data):
     duration = f"{hud}s" if hud is not None else "n/a"
     print(f"HUD: {_fmt(data['hud_first'])} -> {_fmt(data['hud_last'])} ({duration})")
     print(f"elapsed_sec: {_fmt(data['elapsed_sec'])} / mcp_wall_sec: {_fmt(data['mcp_wall_sec'])}")
+    if data.get("exit_sec") is not None:
+        print(f"exit_sec: {data['exit_sec']} / exited_to_platform: {data['exited_to_platform']}")
     if "halves" not in data:
         print(f"LOADED_CHARS: {_fmt(data['loaded_chars'])}")
         print(f"entry_sec: {_fmt(data.get('entry_sec'))}")

@@ -159,7 +159,8 @@ def reasons(data):
         issues.append("clearance unconfirmed")
     if not full and data.get("halves"):
         issues.append("unexpected station halves")
-    if not full and data["exited_to_platform"] is not True:
+    legacy_full = full and data["exited_to_platform"] is None and data.get("exit_sec") is None
+    if not legacy_full and data["exited_to_platform"] is not True:
         issues.append("exit unconfirmed")
     if not data["log_available"] or not data["total_actions"]:
         issues.append("missing Planner evidence")
