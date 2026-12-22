@@ -93,6 +93,72 @@ class Workflow(unittest.TestCase):
         )
         return folder
 
+    def test_history_orders_filters_and_refuses_duplicate_or_mixed_runs(self):
+        half = dict(hud_sample_count=9, sound_actions=2, elapsed_sec=21,
+                    hud_first="09:59", hud_last="09:30",
+                    loaded_chars=[[x, "rotation"] for x in "ABCD"])
+        for name, stamp, team in [("b", 3, 2), ("other", 2, 1), ("a", 1, 2)]:
+            folder = self.run_data(
+                name, mode="full", status="station_cleared", upper_team=team, lower_team=6,
+                upper=half, lower=dict(half, hud_first="09:29", hud_last="08:00"), exit_sec=10,
+            )
+            status = folder / "status.json"
+            data = json.loads(status.read_text())
+            data.update(created_at=stamp, finished_at=stamp + 50 + stamp)
+            status.write_text(json.dumps(data))
+
+        def invoke(*args):
+            with redirect_stdout(io.StringIO()) as buf, patch.object(wf, "mcp") as call:
+                rc = wf.main(["--project", str(self.root), "history", *args])
+                call.assert_not_called()
+            return rc, json.loads(buf.getvalue())
+
+        dest = self.root / "out"
+        rc, data = invoke("--latest", "2", "--station", "12", "--upper", "2", "--lower", "6",
+                          "--output", str(dest))
+        self.assertEqual(rc, 0, data)
+        self.assertEqual([row["run_id"] for row in data["runs"]], ["a", "b"])
+        self.assertEqual(data["runs"][1]["delta"]["wall_s"], 2)
+        self.assertNotIn("upper_walks", data["stats"])
+        self.assertFalse(data["versions_verified"])
+        self.assertTrue((dest / "history.csv").exists())
+        self.assertEqual(invoke("a", "--output", str(dest))[0], 2)
+        self.assertEqual(invoke("a", "a")[0], 2)
+        self.assertEqual(invoke("../bad")[0], 2)
+        rc, mixed = invoke("a", "other", "absent")
+        self.assertEqual(rc, 4)
+        self.assertEqual(set(mixed["excluded"]), {"other", "absent"})
+        self.assertEqual(mixed["stats"]["wall_s"]["n"], 1)
+        rc, blocked = invoke("absent", "a", "b", "--vs-first")
+        self.assertEqual(rc, 4)
+        self.assertEqual(blocked["runs"], [])
+
+    def test_station_timeline_separates_recheck_from_handoff(self):
+        from station_history import timeline
+
+        folder = self.run_data()
+        log = folder / "run.log"
+        log.write_text(
+            "23:59:58.000 INFO Task:进入半场: 上行线\n"
+            "23:59:59.000 INFO Task:上行末波无敌人指示, 原地复核转场\n"
+            "23:59:59.780 INFO BaseCombatTask:combat_once out of combat break 提前复核\n"
+            "00:00:03.801 INFO Task:进入半场: 下行线\n"
+            "00:00:04.000 INFO Task:走向波次触发点\n"
+            "00:00:06.000 INFO Task:load char success Nitsa\n"
+            "00:00:07.000 INFO Task:走向波次触发点\n"
+            "00:00:08.000 INFO BaseCombatTask:索敌期间确认成绩弹窗\n"
+            "00:00:08.150 INFO Task:检测到覆盖成绩确认弹窗, 点击[确认]\n"
+            "00:00:08.300 INFO Task:left_click 确认 (1, 2)\n", encoding="utf8"
+        )
+        row = timeline(log)
+        self.assertEqual(row["recheck_s"], 0.78)
+        self.assertEqual(row["handoff_s"], 4.801)
+        self.assertEqual(row["post_combat_s"], 4.021)
+        self.assertEqual(row["lower_walks"], 1)
+        self.assertEqual(row["first_click_s"], 0.3)
+        self.assertIsNone(row["lower_recoveries"])
+        self.assertNotIn("hidden_first", row["observed"])
+
     def test_service_environment_only_for_start(self):
         self.args.wait_ready = 45
         self.args.poll_interval = 2

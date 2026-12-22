@@ -374,18 +374,30 @@ def main(argv=None):
     report.add_argument("--baseline")
     report.add_argument("--diagnostic", action="store_true", help="evidence only, no speed vote")
     report.add_argument("--rollback-seconds", type=float, default=DEFAULT_ROLLBACK_SECONDS)
+    past = commands.add_parser("history", help="offline full-station timeline and comparison")
+    past.add_argument("ids", nargs="*")
+    past.add_argument("--latest", type=int)
+    past.add_argument("--station", type=int, choices=range(1, 13))
+    past.add_argument("--upper", type=int, choices=range(1, 7))
+    past.add_argument("--lower", type=int, choices=range(1, 7))
+    past.add_argument("--vs-first", action="store_true")
+    past.add_argument("--output", type=Path, help="new directory for CSV and Markdown")
     args = parser.parse_args(argv)
     args.project = args.project.resolve()
     if args.command == "doctor":
         check = dependency_report(args)
         print(json.dumps(check, indent=2))
         return 2 if check["missing"] else 0
-    if args.command != "review" and not args.cli:
+    if args.command not in ("review", "history") and not args.cli:
         parser.error("supply --cli before start, submit or resume")
     try:
         if args.cli:
             args.cli = args.cli.resolve(strict=True)
-        if args.command == "start":
+        if args.command == "history":
+            from station_history import history
+
+            data, code = history(args, run_id, reasons)
+        elif args.command == "start":
             data, code = start(args)
         elif args.command == "submit":
             data, code = submit(args), 0
