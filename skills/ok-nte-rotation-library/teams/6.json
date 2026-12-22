@@ -13,7 +13,7 @@
     61,
     60
   ],
-  "lesson": "第二次 E 成功后续段上限 0.9 秒。重击输入与命中分开记。不得与队伍 5 直接比较。",
+  "lesson": "第二次 E 成功后续段上限 0.9 秒。重击输入与命中分开记。不得与队伍 5 直接比较。 全站下行 1.0.20 比 1.0.16 的 HUD 跨度多 4 秒, 实际战斗少 7.17 秒, 进场多 9.70 秒。单局不能替换上行基线。",
   "source": "限时环线第 12 站上行历史复盘",
   "loadout": [
     "妮夏 e8=Q# / 恶魔之血 4",
@@ -274,5 +274,33 @@
       "decision": "rollback"
     }
   ],
-  "retained_version": "1.0.16"
+  "retained_version": "1.0.16",
+  "station_samples": [
+    {
+      "station": 12,
+      "mode": "full",
+      "side": "lower",
+      "upper_team": 2,
+      "lower_team": 6,
+      "upper_version": "1.2.0",
+      "lower_version": "1.0.16",
+      "upper_hud_seconds": 134,
+      "lower_hud_seconds": 43,
+      "settlement_hud": "06:55",
+      "decision": "inconclusive"
+    },
+    {
+      "station": 12,
+      "mode": "full",
+      "side": "lower",
+      "upper_team": 2,
+      "lower_team": 6,
+      "upper_version": "1.2.0",
+      "lower_version": "1.0.20",
+      "upper_hud_seconds": 125,
+      "lower_hud_seconds": 47,
+      "settlement_hud": "07:01",
+      "decision": "inconclusive"
+    }
+  ]
 }

@@ -13,6 +13,69 @@
     36,
     45
   ],
-  "lesson": "历史下行预设 2。两局路线过期分别为 2、1 次。不能按路线过期次数单独判优。",
-  "source": "限时环线第 12 站上行历史复盘"
+  "lesson": "套用上行 3 会移走下行的早雾。下行只剩早雾时会变为空队, 本次用下行 2 补齐。按实际残虹双 Q 与黑羽收尾核对路线过期。",
+  "source": "限时环线第 12 站上行历史复盘",
+  "workshop": {
+    "version": "1.0.0",
+    "equivalent_code_version": "1.2.1",
+    "matching_sources": 4,
+    "manifest_identical": false
+  },
+  "candidate_version": "1.0.2",
+  "trials": [
+    {
+      "version": "1.0.1",
+      "parent": "1.0.0",
+      "variable": "仅黑羽 Q2 受限期间取消兜底站场",
+      "station": 12,
+      "mode": "upper",
+      "upper_team": 3,
+      "lower_team": 2,
+      "poll_interval": 2,
+      "combat_timeout": 360,
+      "hud": [
+        42
+      ],
+      "heavy": [
+        null
+      ],
+      "elapsed_sec": 104.47,
+      "blackbird_field_time_actions": 2,
+      "health_change_switches": 21,
+      "zankou_ultimate_actions": 4,
+      "routes_locked": 2,
+      "routes_expired": 0,
+      "sound_actions": 3,
+      "exited_to_platform": true,
+      "finding": "两次路线完成。Q2 结束后仍有两次黑羽兜底普攻。",
+      "decision": "inconclusive"
+    },
+    {
+      "version": "1.0.2",
+      "parent": "1.0.1",
+      "variable": "黑羽兜底站场预算始终为零, 保留 E、弧盘与两段 Q",
+      "station": 12,
+      "mode": "upper",
+      "upper_team": 3,
+      "lower_team": 2,
+      "poll_interval": 2,
+      "combat_timeout": 360,
+      "hud": [
+        35
+      ],
+      "heavy": [
+        null
+      ],
+      "elapsed_sec": 95.97,
+      "blackbird_field_time_actions": 0,
+      "health_change_switches": 16,
+      "zankou_ultimate_actions": 4,
+      "routes_locked": 2,
+      "routes_expired": 1,
+      "sound_actions": 2,
+      "exited_to_platform": true,
+      "finding": "一次路线过期与残虹第二段 Q 结束同帧记录, 随后黑羽 Q2 完成。比父版单局少 7 秒, 两版各一局, 待复测。",
+      "decision": "inconclusive"
+    }
+  ]
 }

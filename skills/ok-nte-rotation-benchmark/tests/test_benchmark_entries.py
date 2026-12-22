@@ -295,6 +295,35 @@ class Entries(unittest.TestCase):
             ):
                 task.run()
 
+    def test_upper_requires_a_remaining_lower_character(self):
+        """上行抢走下行最后一个角色时必须在开始挑战前停止。"""
+        task = load(ENTRIES[1])["Task"]()
+        task.next_frame = Mock()
+        task._avatar_crop = lambda x, y, radius: (x, y) == (1243, 790) and visible()
+        with (
+            patch.object(Host, "ensure_preset_formation", create=True, return_value=True),
+            patch.dict(task.ensure_preset_formation.__globals__, {
+                "FORMATION_AVATAR_X": (967, 1102, 1243, 1378),
+                "FORMATION_AVATAR_Y": {"下行线": 798},
+                "formation_slot_has_avatar": bool,
+            }),
+        ):
+            for frames in ((False, False), (True,), (False, True)):
+                with self.subTest(frames=frames):
+                    visible = Mock(side_effect=frames)
+                    if any(frames):
+                        self.assertTrue(task.ensure_preset_formation())
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "--lower"):
+                            task.ensure_preset_formation()
+
+    def test_upper_preserves_failed_formation_check(self):
+        """已有的预设核验失败时不能继续进站。"""
+        task = load(ENTRIES[1])["Task"]()
+        with patch.object(Host, "ensure_preset_formation", create=True, return_value=False):
+            for task._lower_team in (None, 2):
+                self.assertFalse(task.ensure_preset_formation())
+
     def test_preset_range(self):
         for path in ENTRIES:
             task = load(path)['Task']()

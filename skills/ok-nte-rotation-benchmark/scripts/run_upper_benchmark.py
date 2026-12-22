@@ -7,12 +7,16 @@ from src.events import communicate
 from src.sound_trigger.SoundCombatContext import SoundCombatContext
 from src.tasks.NTEOneTimeTask import NTEOneTimeTask
 from src.tasks.onetime.TracklessRealmTask import (
+    FORMATION_AVATAR_X,
+    FORMATION_AVATAR_Y,
+    FORMATION_SLOT_RADIUS,
     PRESET_MAX_TEAM,
     PRESET_MIN_TEAM,
     ROUTE_SPECIAL,
     ROUTE_STATION_COUNT,
     RoundAbort,
     TracklessRealmTask,
+    formation_slot_has_avatar,
 )
 
 EXPECTED_PRESETS = None
@@ -78,7 +82,19 @@ class Task(TracklessRealmTask):
             if lines not in (("上行线",), ("上行线", "下行线")):
                 raise ValueError("Expected upper line first, optionally followed by lower line")
             lines = ("上行线", "下行线")
-        return super().ensure_preset_formation(lines=lines)
+        if not super().ensure_preset_formation(lines=lines):
+            return False
+        if self._lower_team is not None:
+            return True
+        y = FORMATION_AVATAR_Y["下行线"] - 8
+        for _ in range(2):
+            self.next_frame()
+            if any(
+                formation_slot_has_avatar(self._avatar_crop(x, y, FORMATION_SLOT_RADIUS))
+                for x in FORMATION_AVATAR_X
+            ):
+                return True
+        raise RuntimeError("未识别到下行角色, 请用 --lower 指定与上行不重叠的预设")
 
     def _ensure_sound_ready(self):
         if not self.sound_config.get("Enable Sound Trigger", True):

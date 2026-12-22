@@ -39,6 +39,8 @@ def mcp(args, *parts, environment=None):
     if not isinstance(data, dict):
         raise TypeError("unexpected MCP response")
     if process.returncode and parts[0] not in ("wait", "start"):
+        if data.get("reason") == "handoff_mismatch":
+            raise ValueError("handoff_mismatch: inspect guide and recover before another submission")
         raise ValueError(f"{parts[0]} failed or busy; inspect MCP records")
     return data
 
@@ -142,7 +144,10 @@ def submit(args):
         task.write_text(source, encoding="utf8")
         if idle(args) != plan["pid"]:
             raise ValueError("MCP instance changed before submission")
-        response = mcp(args, "run-task", str(task))
+        response = mcp(
+            args, "run-task", str(task),
+            "--expected-pid", str(plan["pid"]), "--expected-latest", plan["latest_id"],
+        )
         rid = run_id(response.get("run_id"))
     return {**plan, "submitted": True, "run_id": rid, "next": f"resume {rid}"}
 

@@ -116,6 +116,31 @@ class Wishes(unittest.TestCase):
         self.assertEqual(card["latest_trial"]["decision"], "rollback")
         self.assertEqual(card["retained_version"], "1.0.16")
 
+    def test_short_team_and_distinct_half_presets(self):
+        goal = "优化队3, 工坊版本核对, 第12站上行预设3下行预设2, 实机交给CodeBuddy"
+        result = wish.brief(wish.plan(goal))
+        self.assertEqual([c["id"] for c in result["teams"]], [3])
+        self.assertEqual(result["intent"]["presets"], {"upper": 3, "lower": 2})
+        self.assertEqual(result["intent"]["execution"], "preflight_only")
+        self.assertEqual(result["intent"]["delegate"], "CodeBuddy")
+        self.assertEqual(result["teams"][0]["workshop"]["version"], "1.0.0")
+        for goal in ("队三上行预设3下行预设3验轴", "队3下行预设7实跑", "队3上行预设1上行预设2验轴",
+                     "队3不要实机交给CodeBuddy", "队3和6验轴", "队3禁止实机交给CodeBuddy"):
+            with self.subTest(goal=goal):
+                self.assertEqual(wish.plan(goal)["intent"]["execution"], "no_submit")
+        self.assertEqual([t["id"] for t in wish.plan("队三和六")["teams"]], [3, 6])
+        self.assertEqual(wish.plan("队3第12站")["teams"][0]["id"], 3)
+        self.assertFalse(wish.plan("队伍列表")["submitted"])
+
+    def test_workshop_and_candidate_evidence_are_separate(self):
+        card = wish.brief(wish.plan("队3以1.0.0为基线"))["teams"][0]
+        self.assertEqual(card["baseline_record"]["hud"], [])
+        self.assertEqual(card["candidate_version"], "1.0.2")
+        self.assertEqual(card["latest_trial"]["decision"], "inconclusive")
+        self.assertIsNone(card["retained_version"])
+        self.assertEqual(wish.plan("队3别实机交给CodeBuddy")["intent"]["execution"], "no_submit")
+        self.assertEqual(wish.plan("队3实机交给CodeBuddy")["intent"]["execution"], "preflight_only")
+
     def test_cards(self):
         cards = wish.plan("队伍列表")["teams"]
         self.assertEqual(len({c["id"] for c in cards}), len(cards))

@@ -13,9 +13,18 @@ def plan(goal):
     cards = [json.loads(f.read_text("utf8")) for f in sorted((ROOT / "teams").glob("*.json"))]
     text = re.sub(r"\s+", "", goal).translate(NUMBERS)
     text = re.sub(r"十([1-9]?)站", lambda m: "1" + (m[1] or "0") + "站", text)
-    ids = {int(x) for x in re.findall(r"(?:队伍|预设|编队)(\d+)", text)}
-    ids.update(int(x) for x in re.findall(r"(\d+)队(?!伍)", text))
-    for group in re.findall(r"(?:队伍|预设|编队)(\d+(?:[、,和与及/]\d+)+)", text):
+    halves = {"上行": "upper", "下行": "lower"}
+    presets = {}
+    conflict = False
+    for side, number in re.findall(r"(上行|下行)线?(?:预设|编队)(\d+)", text):
+        n = int(number)
+        key = halves[side]
+        conflict |= not 1 <= n <= 6 or presets.get(key, n) != n
+        presets[key] = n
+    conflict |= len(presets) == 2 and presets["upper"] == presets["lower"]
+    roster = re.sub(r"(?:上行|下行)线?(?:预设|编队)\d+", " ", text)
+    ids = {int(x) for x in re.findall(r"(\d+)队(?!伍|\d)", roster)}
+    for group in re.findall(r"(?:队伍?|预设|编队)(\d+(?:[、,\uFF0C和与及/]\d+)*)", roster):
         ids.update(map(int, re.findall(r"\d+", group)))
     names = sorted({c for card in cards for c in card["slots"] if c in goal})
     tags = sorted(
@@ -36,7 +45,7 @@ def plan(goal):
     )
     station = re.search(r"第?(\d+)站", text)
     delegate = bool(re.search(r"(?:派|交给|让|用)codebuddy", text, re.I)) and not re.search(
-        r"(?:别|不|不要)(?:派|交给|让|用)codebuddy", text, re.I
+        r"(?:别|不|不要|禁止)(?:实机)?(?:派|交给|让|用)codebuddy", text, re.I
     )
     scope = re.sub(r"(?:不要|别|不)(?:改宿主|推送|改轴|改代码|改配置)", "", text)
     if re.search("实跑|验轴|测轴|实机验证|跑1局|跑1遍", text):
@@ -71,7 +80,7 @@ def plan(goal):
         ),
         None,
     )
-    if re.search(r"队伍|编队|预设", text) and not re.search(
+    if (ids or re.search(r"队伍|编队|预设", text)) and not re.search(
         "查|机制|技能|倍率|普攻|重击|援护|大招", text
     ):
         skill = None
@@ -115,16 +124,22 @@ def plan(goal):
         steps.append("先读目标宿主 BaseChar.py 和 combat-planner.md, 再核对绑定实现与候选父版")
         routes.append("ok-nte-rotation-authoring/scripts/validate_package.py")
         steps.append("确认四槽与父版本, 只改一项, 静态验包和字节比对")
+    if conflict:
+        steps.append("核对上下行预设编号, 各为 1-6 且不能相同")
+    delegated_live = (
+        delegate and not profile and bool(re.search("实机(?:还是)?交给codebuddy", text, re.I))
+    )
     live_check = not maintenance or bool(
         re.search("实跑|实机验证|实机验收|实机验轴|跑1局|跑1遍", text)
     )
     if (
-        re.search(
+        (delegated_live or re.search(
             "测轴|验轴|复跑"
             if profile
             else "实机验证|实机跑|实机测试|实跑|测轴|验轴|复跑|跑1局|跑1遍|实机验收",
             text,
-        )
+        ))
+        and not conflict
         and not passive
         and not resume
         and live_check
@@ -158,6 +173,7 @@ def plan(goal):
             "baseline_version": (baseline[1] or baseline[2]) if baseline else None,
             "station": int(station[1]) if station else None,
             "mode": "full" if "全站" in text else "upper" if "上行" in text else None,
+            "presets": presets,
             "delegate": "CodeBuddy" if delegate else None,
             "execution": (
                 "resume_only"
@@ -168,7 +184,8 @@ def plan(goal):
             ),
         },
         "missing_ids": missing,
-        "confirm_slots": bool(missing)
+        "confirm_slots": conflict
+        or bool(missing)
         or (live_check and not resume and (len(matches) != 1 or len(ids) > 1)),
         "routes": list(dict.fromkeys(routes)),
         "characters": names,
@@ -186,12 +203,17 @@ def brief(result):
     for team in result["teams"]:
         trials = team.get("trials", [])
         summary = {k: team[k] for k in ("id", "slots", "version", "route")}
+        for key in ("workshop", "station_samples", "observations", "candidate_version"):
+            if key in team:
+                summary[key] = team[key]
         summary["latest_trial"] = trials[-1] if trials else None
         summary["retained_version"] = team.get("retained_version")
         if version:
             source = next((t for t in trials if t["version"] == version), None)
             if source is None and team["version"] == version:
                 source = {"version": version, "hud": team["hud_seconds"]}
+            if source is None and team.get("workshop", {}).get("version") == version:
+                source = {**team["workshop"], "hud": []}
             summary["baseline_record"] = source
         teams.append(summary)
     return {**result, "teams": teams}

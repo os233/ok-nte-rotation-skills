@@ -10,6 +10,34 @@
   "route": "零、九原协作铺场, 伊洛伊增攻, 娜娜莉输出。",
   "version": "1.1.0",
   "hud_seconds": [],
-  "lesson": "历史 180 秒墙钟超时。声音监听和实际执行分开报告。未通关样本禁止用于选优。",
-  "source": "限时环线第 12 站上行历史复盘"
+  "lesson": "历史 180 秒墙钟超时。声音监听和实际执行分开报告。未通关样本禁止用于选优。 后续全站上行 1.2.0 已通关, 与历史单半场超时分开看。",
+  "source": "限时环线第 12 站上行历史复盘",
+  "station_samples": [
+    {
+      "station": 12,
+      "mode": "full",
+      "side": "upper",
+      "upper_team": 2,
+      "lower_team": 6,
+      "upper_version": "1.2.0",
+      "lower_version": "1.0.16",
+      "upper_hud_seconds": 134,
+      "lower_hud_seconds": 43,
+      "settlement_hud": "06:55",
+      "decision": "inconclusive"
+    },
+    {
+      "station": 12,
+      "mode": "full",
+      "side": "upper",
+      "upper_team": 2,
+      "lower_team": 6,
+      "upper_version": "1.2.0",
+      "lower_version": "1.0.20",
+      "upper_hud_seconds": 125,
+      "lower_hud_seconds": 47,
+      "settlement_hud": "07:01",
+      "decision": "inconclusive"
+    }
+  ]
 }

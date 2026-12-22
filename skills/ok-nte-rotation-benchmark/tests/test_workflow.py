@@ -255,6 +255,15 @@ class Workflow(unittest.TestCase):
                 wf.submit(self.args)
             m.assert_not_called()
 
+    def test_cli_handoff_rejection_is_not_retried(self):
+        self.args.cli = self.root / "mcp_cli.py"
+        with patch.object(wf.subprocess, "run") as run:
+            run.return_value.returncode = 2
+            run.return_value.stdout = b'{"reason":"handoff_mismatch","submitted":false}'
+            with self.assertRaisesRegex(ValueError, "handoff_mismatch"):
+                wf.mcp(self.args, "run-task", "task.py")
+            run.assert_called_once()
+
     def test_new_terminal_record_blocks_reused_handoff(self):
         self.args.execute = True
         self.args.expected_latest = "old"
@@ -420,6 +429,7 @@ class Workflow(unittest.TestCase):
         def call(args, op, *options):
             if op != "run-task":
                 return self.ready
+            self.assertEqual(options[1:], ("--expected-pid", "4", "--expected-latest", "."))
             sent.append(Path(options[0]).read_text("utf8"))
             return {}
 

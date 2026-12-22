@@ -10,6 +10,23 @@
   "route": "阿德勒开盾 → 达芙蒂尔 → 哈妮娅 → 白藏 E 接 Q。",
   "version": "1.5.0",
   "hud_seconds": [],
-  "lesson": "来自本地轴包清单。缺同口径复跑证据, 先建立基线。",
-  "source": "本地轴包清单"
+  "lesson": "单局通关与索敌可靠性分开判断。先验证目标丢失时的脱战判定, 再建立同版本基线。",
+  "source": "本地轴包清单与第 12 站上行历史复盘",
+  "observations": [
+    {
+      "station": 12,
+      "mode": "upper",
+      "version": null,
+      "hud": [
+        241,
+        260,
+        214,
+        246,
+        229
+      ],
+      "runs_with_errors": 5,
+      "decision": "inconclusive",
+      "finding": "只列已确认退站的上行记录。版本未逐局核实, 含索敌错误, 不作同版统计或选优。"
+    }
+  ]
 }

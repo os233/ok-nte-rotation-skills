@@ -13,5 +13,25 @@
     51
   ],
   "lesson": "检查兜底站场是否集中在单人。消除无效弧盘后再调站场预算。",
-  "source": "限时环线第 12 站上行历史复盘"
+  "source": "限时环线第 12 站上行历史复盘",
+  "observations": [
+    {
+      "station": 12,
+      "mode": "upper",
+      "version": null,
+      "hud": [
+        48,
+        47,
+        54,
+        51,
+        51,
+        52,
+        54,
+        45
+      ],
+      "runs_with_errors": 4,
+      "decision": "inconclusive",
+      "finding": "只列已确认退站的上行记录。版本未逐局核实, 含索敌错误, 不作同版统计或选优。"
+    }
+  ]
 }
