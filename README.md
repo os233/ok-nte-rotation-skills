@@ -43,7 +43,7 @@ git clone https://github.com/os233/ok-nte-rotation-skills.git
 
 以下依赖均为外部前置条件，不随本仓库捆绑或安装。已核实的兼容基线为 **`ok-script 3.0.28` / Python 3.12（`>=3.12,<3.13`）**；该基线仅表示已在上述版本组合上验证，不代表已验证更低或更高版本。
 
-- **[ok-nte](https://github.com/BnanZ0/ok-nte)**：支持**无参 Planner API** 的当前宿主版本。当前兼容基线为 `describe_role()`、`combat_plan()`、`combat_policies()`、`switch_in_guard(from_char, has_intro)` 以及 `plan.register`、路线、保留、窗口等公开接口（见 [`references/api_reference.md`](skills/ok-nte-rotation-authoring/references/api_reference.md)）；不声明最低版本，宿主升级后请按目标版本的公开接口与工坊加载规则重新核对。测轴脚本还依赖宿主的 `TracklessRealmTask`、`SoundCombatContext`、MCP 服务与 `logs/mcp` 运行日志结构。`$ProjectRoot` 指向宿主目录，`$ProjectPython` 指向宿主解释器。
+- **[ok-nte](https://github.com/BnanZ0/ok-nte)**：支持**无参 Planner API** 的当前宿主版本。当前兼容基线为 `describe_role()`、`combat_plan()`、`combat_policies()`、`switch_in_guard(from_char, has_intro)` 以及 `plan.register`、路线、保留、窗口等公开接口（见 [`references/api_reference.md`](skills/ok-nte-rotation-authoring/references/api_reference.md)）；不声明最低版本，宿主升级后请按目标版本的公开接口与工坊加载规则重新核对。实机测轴前需手动导入独立插件 trackless_realm。测轴脚本还依赖宿主的 SoundCombatContext、MCP 服务与 `logs/mcp` 运行日志结构。`$ProjectRoot` 指向宿主目录，`$ProjectPython` 指向宿主解释器。
 - **[ok-use](https://github.com/ok-oldking/ok-use)**：用于观察桌面窗口并发送普通键鼠输入。`open_team.py` 必须用已安装 `ok-use` 与 Pillow 的解释器运行（`$OkUsePython`）。游戏进程为高完整性时，需获授权后以匹配权限启动服务。
 - **[ok-use-ok-mcp-orchestration](https://github.com/os233/ok-use-ok-mcp-orchestration)**：用于协调 ok-use 窗口观察与 ok-nte MCP 任务执行，包括实机验收、任务重载、排查 `run` 卡住或领取失败，以及两套工具之间的输入交接。
 - **Python 3.12（`>=3.12,<3.13`）**：离线校验、分类、日志汇总与单元测试均只使用标准库；`inspect_loadout.py` 采集时需要 ok-use，技能详情采集和离线复核还需要 Pillow，`open_team.py` 需要 ok-use 与 Pillow。

@@ -6,7 +6,7 @@ from collections import deque
 from src.events import communicate
 from src.sound_trigger.SoundCombatContext import SoundCombatContext
 from src.tasks.NTEOneTimeTask import NTEOneTimeTask
-from src.tasks.onetime.TracklessRealmTask import (
+from ok_import.trackless_realm.trackless_realm import (
     FORMATION_AVATAR_X,
     FORMATION_AVATAR_Y,
     FORMATION_SLOT_RADIUS,

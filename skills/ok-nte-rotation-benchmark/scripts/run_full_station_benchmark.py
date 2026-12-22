@@ -5,7 +5,7 @@ import os
 from src.events import communicate
 from src.sound_trigger.SoundCombatContext import SoundCombatContext
 from src.tasks.NTEOneTimeTask import NTEOneTimeTask
-from src.tasks.onetime.TracklessRealmTask import (
+from ok_import.trackless_realm.trackless_realm import (
     PRESET_MAX_TEAM,
     PRESET_MIN_TEAM,
     ROUTE_SPECIAL,

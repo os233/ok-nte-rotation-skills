@@ -334,12 +334,14 @@ def dependency_report(args):
             )
         files = (
             "src/config.py",
-            "src/tasks/onetime/TracklessRealmTask.py",
             "src/sound_trigger/SoundCombatContext.py",
         )
         if not all((args.project / path).is_file() for path in files):
             missing.append("ok-nte")
             hints.append("Set --project to the ok-nte source root.")
+        if not (args.project / "ok_import/trackless_realm/trackless_realm.py").is_file():
+            missing.append("trackless_realm")
+            hints.append("Import the Trackless Realm .okscript in ok-nte before live benchmarks.")
     if args.mode == "desktop" and missing:
         hints.append("Use ok-use Python. New environment: uv tool install --with Pillow ok-use")
     elif any(pkg in missing for pkg in packages.values()):

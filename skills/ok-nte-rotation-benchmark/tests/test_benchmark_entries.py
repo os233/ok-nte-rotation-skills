@@ -21,8 +21,8 @@ class Host:
 def load(path):
     modules = {name: Mock() for name in (
         "src.events", "src.sound_trigger.SoundCombatContext", "src.tasks.NTEOneTimeTask",
-        "src.tasks.onetime.TracklessRealmTask")}
-    realm = modules["src.tasks.onetime.TracklessRealmTask"]
+        "ok_import.trackless_realm.trackless_realm")}
+    realm = modules["ok_import.trackless_realm.trackless_realm"]
     realm.TracklessRealmTask = Host
     realm.PRESET_MIN_TEAM, realm.PRESET_MAX_TEAM = 1, 6
     realm.ROUTE_SPECIAL = "special"
