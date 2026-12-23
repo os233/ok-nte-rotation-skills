@@ -4,10 +4,11 @@
 
 ## 入口与输出
 
-在宿主根目录使用项目解释器。无需在线服务、游戏或新依赖。使用完整技能目录，保留脚本旁的 `station_history.py` 和 `summarize_benchmark.py`。
+在宿主根目录使用项目解释器。无需在线服务、游戏或新依赖。示例使用 Codex 用户技能目录，其他安装位置按实际路径替换。使用完整技能目录，保留脚本旁的 `station_history.py` 和 `summarize_benchmark.py`。
 
 ```powershell
-$flow = '.agents/skills/ok-nte-rotation-benchmark/scripts/workflow.py'
+$flow = Join-Path $HOME '.codex/skills/ok-nte-rotation-benchmark/scripts/workflow.py'
+$cli = Join-Path $HOME '.codex/skills/ok-use-ok-mcp-orchestration/scripts/mcp_cli.py'
 .\.venv\Scripts\python.exe $flow --project . history --latest 6 --station 12 --upper 2 --lower 6 --output outputs/station-review-01
 .\.venv\Scripts\python.exe $flow --project . history $old $new
 .\.venv\Scripts\python.exe $flow --project . history $baseline $trial1 $trial2 --vs-first
@@ -37,3 +38,15 @@ $flow = '.agents/skills/ok-nte-rotation-benchmark/scripts/workflow.py'
 ## 进站与异常归因
 
 按 ID 自动识别单上行或全站，禁止混合比较。按条件检索单上行用 `history --mode upper --latest 2 --station 12 --upper 3 --lower 2`。导航从开始轨外之境算到选择站点，准备含编队至点击挑战，载入从点击挑战到首个触发点寻路或增益介绍。缺少边界时留空。找不到交互点后重复前进可能导致进站时间远高于战斗时间。两种入口均调用插件 ensure_route_panel，由插件统一控制恢复。sources 为退站后按已加载模块核对的磁盘源码摘要，缺清单时版本留空，不能证明运行期间文件未变。
+
+## 连站数据与单站数据
+
+连站脚本返回完成站序和退站状态，缺少单站 HUD 测轴字段。单站 history 排除这些记录时不能降低单站校验要求。连站使用独立的 itinerary 命令，按清站、对话和进入下一站分段。缺少点击证据时保留完整换站时间，不把它计作 NPC 耗时。
+
+使用可信的编排技能脚本，按对照局在前的顺序执行。命令仅调用本机 audit，返回码 2 的审计告警仍需逐项复核。不要因此重投。
+
+```powershell
+.\.venv\Scripts\python.exe $flow --project . --cli $cli itinerary $first $second --output outputs/trips
+```
+
+适用于带 ST123_COMBAT、ST123_CLEAR、上下行预设日志与 completed、exited_to_platform 回执的限时环线连站脚本。按运行 ID 另核对实装版本，脚本摘要一致不代表插件一致。ID 不可重复。多轮须同一脚本、相同站序和预设，单轮只出证据。全程从开始轨外之境到回到站台。战斗调用含部分动画与结算。NPC 从清站到点去下一站，完整换站计至下站入口。缺少唯一点击或走路线图时对应 NPC 与加载时间为空，总 NPC 时间和相关差值也留空。停滞和回中按日志次数计，慢匹配只统计有日志的调用。差值为本轮减首轮。输出目录须全新，Markdown 汇总每轮，CSV 列出每次换站。日志不能证明实际恢复配置或服务已停。

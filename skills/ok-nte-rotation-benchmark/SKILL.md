@@ -1,6 +1,6 @@
 ---
 name: ok-nte-rotation-benchmark
-description: 用于测轴、验轴、显式启动测轴服务、排查切人超时与死亡标记、预检、按运行 ID 续查和多轮复盘。在 ok-nte 轨外之境进行单半场 A/B 测轴（run_upper_benchmark.py）与全站双半场验收（run_full_station_benchmark.py），采样 HUD 倒计时，汇总 MCP 日志并对比外置轴改动前后的耗时、角色动作和严格路线。也适用于只读复盘已有运行、历次验轴对比、自动诊断进场慢、隐藏 HUD 转场、结算与退站耗时。
+description: 用于测轴、验轴、显式启动测轴服务、排查切人超时与死亡标记、预检、按运行 ID 续查和多轮复盘。在 ok-nte 轨外之境进行单半场 A/B 测轴（run_upper_benchmark.py）与全站双半场验收（run_full_station_benchmark.py），采样 HUD 倒计时，汇总 MCP 日志并对比外置轴改动前后的耗时、角色动作和严格路线。也适用于只读复盘已有运行、历次验轴对比、连站 NPC 寻路耗时对比、自动诊断进场慢、隐藏 HUD 转场、结算与退站耗时。
 ---
 
 # 轨外之境单半场与全站双半场测轴
@@ -13,6 +13,7 @@ description: 用于测轴、验轴、显式启动测轴服务、排查切人超�
 
 ## 从愿望选入口
 
+- “连站换站耗时”“NPC 寻路对比”用 `workflow.py --project . --cli <mcp_cli.py> itinerary ID1 ID2`。只读本机日志，见[连站复盘](references/history.md#连站数据与单站数据)。
 - “和上次比”“最近几局哪里慢”“只复盘”默认只读。已知站点和上下队时，用 `workflow.py --project . history --latest 2 --station 12 --upper 2 --lower 6`，按实际条件替换参数。需要趋势就取用户指定局数。已知 ID 时按旧到新传入，少于两局只报单局证据。详见[历次验轴与六轮案例](references/history.md)。
 - “按上次基线继续改，派 CodeBuddy 跑一局”先从已有证据核实队伍、包版本和可用次数。给出可证伪的预期及反例，修改前先复现。预检后仅委派一次。结束按 ID 执行 resume、核验可见结果与还原，随后用原始基线和本局 ID 做 history。首次执行没有命中目标分支时保留未覆盖项，不自动加跑。
 - “暂停任务，沉淀技能”只回放日志和做离线测试。对版本、额外实跑、提权、推送等未授权动作不作推断。已有明确范围无需反复确认。

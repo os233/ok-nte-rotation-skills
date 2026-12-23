@@ -40,6 +40,83 @@ class Workflow(unittest.TestCase):
             "capture_ready": True, "pid": 4, "cached": False, "submitted": False,
         }
 
+    def test_itinerary_combines_local_audit_and_midnight_transfers(self):
+        import subprocess
+
+        def put(name, *, click=True, team=3, exited=True):
+            d = self.root / "logs/mcp" / name
+            d.mkdir(parents=True, exist_ok=True)
+            status = {"run_id": name, "state": "succeeded",
+                      "result": str({"completed": [1, 2], "exited_to_platform": exited})}
+            (d / "status.json").write_text(json.dumps(status))
+            log = [
+                "23:59:40.000 INFO Task:开始轨外之境, 共 1 轮",
+                "23:59:42.000 INFO Task:进入 限时环线 第1站",
+                f"23:59:43.000 INFO Task:上行线 已套用预设队伍{team} (头像相似度)",
+                "23:59:44.000 INFO Task:下行线 已套用预设队伍2 (头像相似度)",
+                "23:59:46.000 INFO Task:ST123_COMBAT=2.000",
+                "23:59:49.000 INFO Task:ST123_COMBAT=3.000",
+                "23:59:50.000 INFO Task:ST123_CLEAR=1 sec=8.000",
+                "23:59:51.000 INFO Task:浮游小姐寻路未推进, 短移重居中搜索",
+                "23:59:52.000 INFO Task:门标贴边, 短移 a 回中后重新定位",
+                "23:59:53.000 INFO FeatureSet:trackless_station_door_left match 210.00ms",
+                "00:00:00.000 INFO Task:NPC 对话: 点击[去下一站]" if click else "private",
+                "00:00:05.000 INFO Task:进入 限时环线 第2站",
+                f"00:00:06.000 INFO Task:上行线 已套用预设队伍{team} (头像相似度)",
+                "00:00:07.000 INFO Task:下行线 已套用预设队伍2 (头像相似度)",
+                "00:00:08.000 INFO Task:ST123_COMBAT=1.000",
+                "00:00:09.000 INFO Task:ST123_COMBAT=1.000",
+                "00:00:10.000 INFO Task:ST123_CLEAR=2 sec=5.000",
+                "00:00:15.100 INFO Task:已结束行程, 回到站台",
+            ]
+            (d / "run.log").write_text("\n".join(log), encoding="utf8")
+
+        dest = self.root / "out"
+
+        def compare(*extra, same=True):
+            audit = {"scope": "local", "submitted": False, "same_source": same,
+                     "runs": [{"run_id": n, "state": "succeeded", "counts": {"WARNING": 1},
+                               "next": "inspect_alerts"} for n in ("one", "two")]}
+            response = subprocess.CompletedProcess([], 2, json.dumps(audit).encode())
+            with patch("workflow.subprocess.run", return_value=response) as call, \
+                    redirect_stdout(io.StringIO()) as out:
+                rc = wf.main(["--project", str(self.root), "--cli", __file__,
+                              "itinerary", "one", "two", *extra])
+            self.assertEqual(call.call_args.args[0][-3:], ["audit", "one", "two"])
+            self.assertNotIn("private", out.getvalue())
+            return rc, json.loads(out.getvalue())
+
+        put("one")
+        put("two", click=False)
+        rc, data = compare("--output", str(dest))
+        self.assertEqual(rc, 0)
+        self.assertFalse(data["submitted"])
+        self.assertFalse(data["versions_verified"])
+        one, two = data["runs"]
+        self.assertEqual(one["alert_counts"], {"WARNING": 1})
+        self.assertEqual((one["wall_s"], one["combat_s"], one["npc_s"]), (35.1, 7, 10))
+        self.assertEqual(one["transfers"][0]["load_s"], 5)
+        self.assertEqual((one["recenter"], one["stalls"], one["match_ms"]), (1, 1, 210))
+        self.assertEqual(two["transfer_s"], 15)
+        self.assertIsNone(two["npc_s"])
+        self.assertIsNone(two["delta"]["npc_s"])
+        self.assertTrue((dest / "itinerary.csv").exists())
+        self.assertTrue((dest / "itinerary.md").exists())
+        self.assertNotEqual(compare("--output", str(dest))[0], 0)
+        self.assertNotEqual(compare(same=False)[0], 0)
+        self.assertNotEqual(compare(same=None)[0], 0)
+        put("two")
+        log = self.root / "logs/mcp/two/run.log"
+        content = log.read_text(encoding="utf8")
+        log.write_text(content.replace("23:59:51.000", "23:59:50.500 INFO Task:改用路线图直选下一站\n23:59:51.000"), encoding="utf8")
+        self.assertEqual(compare()[1]["runs"][1]["transfers"][0]["reason"], "map_fallback")
+        log.write_text(content.replace("ST123_CLEAR=1", "ST123_CLEAR=2"), encoding="utf8")
+        self.assertNotEqual(compare()[0], 0)
+        put("two", team=4)
+        self.assertNotEqual(compare()[0], 0)
+        put("two", exited=False)
+        self.assertNotEqual(compare()[0], 0)
+
     def test_doctor_isolates_interpreters(self):
         for mode, modules, missing in (
             ("desktop", {"ok_use"}, ["Pillow"]),

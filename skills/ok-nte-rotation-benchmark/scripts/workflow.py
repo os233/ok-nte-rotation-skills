@@ -38,6 +38,8 @@ def mcp(args, *parts, environment=None):
         raise ValueError(f"{parts[0]}: no single JSON response; inspect MCP records") from None
     if not isinstance(data, dict):
         raise TypeError("unexpected MCP response")
+    if parts[0] == "audit" and process.returncode == 2 and data.get("scope") == "local":
+        return data
     if process.returncode and parts[0] not in ("wait", "start"):
         permissions = data.get("input_permissions")
         if permissions and not permissions["ready"]:
@@ -409,6 +411,9 @@ def main(argv=None):
     report.add_argument("--baseline")
     report.add_argument("--diagnostic", action="store_true", help="evidence only, no speed vote")
     report.add_argument("--rollback-seconds", type=float, default=DEFAULT_ROLLBACK_SECONDS)
+    trip = commands.add_parser("itinerary", help="offline multi-station audit and comparison")
+    trip.add_argument("ids", nargs="+")
+    trip.add_argument("--output", type=Path, help="new directory for CSV and Markdown")
     past = commands.add_parser("history", help="offline station timeline and comparison")
     past.add_argument("--mode", choices=("full", "upper"))
     past.add_argument("ids", nargs="*")
@@ -425,11 +430,20 @@ def main(argv=None):
         print(json.dumps(check, indent=2))
         return 2 if check["missing"] else 0
     if args.command not in ("review", "history") and not args.cli:
-        parser.error("supply --cli before start, submit or resume")
+        parser.error("supply --cli for this command")
     try:
         if args.cli:
             args.cli = args.cli.resolve(strict=True)
-        if args.command == "history":
+        if args.command == "itinerary":
+            from itinerary import itinerary
+
+            if len(set(args.ids)) != len(args.ids):
+                raise ValueError("duplicate run ID")
+            for rid in args.ids:
+                run_id(rid)
+            data = itinerary(args, mcp(args, "audit", *args.ids))
+            code = 0
+        elif args.command == "history":
             from station_history import history
 
             data, code = history(args, run_id, reasons)
