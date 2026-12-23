@@ -34,6 +34,7 @@ class Workflow(unittest.TestCase):
         self.ready = {
             "mcp_reachable": True,
             "ready_for_baseline": True,
+            "input_permissions": {"ready": True},
             "idle": True,
             "connection": {"pid": 4},
             "capture_ready": True, "pid": 4, "cached": False, "submitted": False,
@@ -133,6 +134,34 @@ class Workflow(unittest.TestCase):
         rc, blocked = invoke("absent", "a", "b", "--vs-first")
         self.assertEqual(rc, 4)
         self.assertEqual(blocked["runs"], [])
+
+    def test_upper_history_recovers_navigation_across_midnight(self):
+        folder = self.run_data(lower_team=2)
+        with (folder / "run.log").open("a", encoding="utf8") as log:
+            log.write("""23:59:59.000 INFO Task:开始轨外之境
+00:00:01.000 INFO Task:寻找幽灵号列车交互点
+00:00:02.000 INFO wait_until timeout BaseNTETask.find_interac
+00:00:03.000 INFO Task:已点击传送, 等待到达轨外之境站台
+00:00:09.000 INFO Task:进入 限时环线 第12站
+00:00:19.000 INFO Task:已点击开始挑战
+00:00:25.000 INFO Task:走向波次触发点
+00:00:26.000 INFO Task:load char success Hero
+00:01:40.000 INFO Task:上行索敌时队伍界面不可见
+00:01:42.000 ERROR CombatCheck:target_enemy failed
+00:01:42.000 INFO BaseCombatTask:combat_once out of combat break
+00:01:44.000 INFO Task:REACHED_LOWER_HALF=True
+""")
+        with redirect_stdout(io.StringIO()) as buf:
+            rc = wf.main(["--project", str(self.root), "history", "one"])
+        report = json.loads(buf.getvalue())
+        self.assertEqual(rc, 0, report)
+        row, = report["runs"]
+        self.assertEqual((row["navigation_s"], row["formation_s"], row["load_s"]), (10, 10, 6))
+        self.assertEqual((row["misses"], row["teleports"]), (1, 1))
+        self.assertIn("hidden_first", row["observed"])
+        self.assertEqual((row["recheck_s"], row["handoff_s"], row["target_failures"]), (2, 4, 1))
+        self.assertIsNone(row["lower_fight_s"])
+        self.assertTrue(row["notes"])
 
     def test_station_timeline_separates_recheck_from_handoff(self):
         from station_history import timeline
@@ -404,6 +433,15 @@ class Workflow(unittest.TestCase):
                       exited_to_platform=False, exit_sec=10)
         self.assertFalse(wf.review(self.root, ["one"])["accepted"])
 
+    def test_missing_permission_report_blocks_execute(self):
+        self.args.execute = True
+        ready = self.ready.copy()
+        del ready["input_permissions"]
+        with patch.object(wf, "mcp", return_value=ready) as call:
+            with self.assertRaisesRegex(ValueError, "permission"):
+                wf.submit(self.args)
+            self.assertEqual(call.call_count, 1)
+
     def test_preflight_only_and_guards(self):
         with patch.object(wf, "mcp", return_value=self.ready) as call:
             self.assertFalse(wf.submit(self.args)["submitted"])
@@ -520,6 +558,7 @@ elif operation == "wait":
 else:
     assert operation in ("assert-idle", "preflight")
     print(json.dumps({"connection":{"pid":42},"idle":True,
+                      "input_permissions":{"ready":True},
                       "ready_for_baseline":True,"mcp_reachable":True}))
 """,
             encoding="utf8",

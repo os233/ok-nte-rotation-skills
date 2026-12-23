@@ -39,6 +39,11 @@ def mcp(args, *parts, environment=None):
     if not isinstance(data, dict):
         raise TypeError("unexpected MCP response")
     if process.returncode and parts[0] not in ("wait", "start"):
+        permissions = data.get("input_permissions")
+        if permissions and not permissions["ready"]:
+            raise ValueError("input permissions unconfirmed: " + permissions.get(
+                "reason", "target elevated above service"
+            ))
         if data.get("reason") in ("capture_failed", "invalid_or_cached_frame"):
             raise ValueError("capture not ready; no submission; check window and guide")
         if data.get("reason") == "handoff_mismatch":
@@ -125,15 +130,18 @@ def start(args):
 
 def preflight(args):
     validate_plan(args)
-    ready = mcp(args, "preflight", "--check-mcp")
+    ready = mcp(args, "preflight", "--check-mcp", "--target-exe", "HTGame.exe")
     if ready.get("ready_for_baseline") is not True or ready.get("mcp_reachable") is not True:
         raise ValueError("MCP preflight failed")
+    if ready.get("input_permissions", {}).get("ready") is not True:
+        raise ValueError("target permission check missing or failed")
     pid = idle(args)
     if not pid or pid != ready["connection"]["pid"]:
         raise ValueError("MCP instance changed")
     return {
         "pid": pid,
         "latest_id": latest_id(ready.get("runs", {})),
+        "input_permissions": ready.get("input_permissions"),
         "mode": args.mode,
         "station": args.station,
         "upper_team": args.upper,
@@ -401,7 +409,8 @@ def main(argv=None):
     report.add_argument("--baseline")
     report.add_argument("--diagnostic", action="store_true", help="evidence only, no speed vote")
     report.add_argument("--rollback-seconds", type=float, default=DEFAULT_ROLLBACK_SECONDS)
-    past = commands.add_parser("history", help="offline full-station timeline and comparison")
+    past = commands.add_parser("history", help="offline station timeline and comparison")
+    past.add_argument("--mode", choices=("full", "upper"))
     past.add_argument("ids", nargs="*")
     past.add_argument("--latest", type=int)
     past.add_argument("--station", type=int, choices=range(1, 13))

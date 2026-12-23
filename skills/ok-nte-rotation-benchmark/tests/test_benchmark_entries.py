@@ -32,6 +32,21 @@ def load(path):
 
 
 class Entries(unittest.TestCase):
+    def test_source_metadata_uses_loaded_module_without_paths(self):
+        import hashlib
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "sample.py"
+            source.write_bytes(b"pass")
+            source.with_name("team.json").write_text('{"version":"1.0.0"}')
+            for path in ENTRIES:
+                lookup = load(path)["rotation_sources"]
+                with patch.dict(sys.modules, {"sample": SimpleNamespace(__file__=str(source))}):
+                    rows = lookup([("Hero", "sample")])
+                self.assertEqual(rows, [{"class": "Hero", "version": "1.0.0",
+                                         "sha256": hashlib.sha256(b"pass").hexdigest()}])
+
     def test_local_task(self):
         self.assertEqual(len(ENTRIES), 2)
         for path in ENTRIES:
@@ -143,7 +158,7 @@ class Entries(unittest.TestCase):
         task._ensure_sound_ready = Mock(return_value="disabled")
         task.start_rounds = Mock()
         task._reset_combat_state = Mock()
-        task.is_route_panel_open = Mock(return_value=True)
+        task.ensure_route_panel = Mock()
         task.select_route = Mock()
         task.log_info = Mock()
 
@@ -169,12 +184,12 @@ class Entries(unittest.TestCase):
         task.sound_action_seq = 0
         task.chars = [SimpleNamespace(char_id="known")]
         task.clock = Mock()
-        task.clock.now.side_effect = [0, 3, 15]
+        task.clock.now.side_effect = [0, 3, 15, 15, 20]
         task.read_station_line = Mock(side_effect=[None, "上行线", "上行线", lower])
         task.wait_until = lambda predicate, **kwargs: predicate()
         task.run_station = Mock(side_effect=lambda *args, **kwargs: task.fight_station())
         for name in ("_reset_combat_state", "_ensure_sound_ready", "start_rounds",
-                     "is_route_panel_open", "select_route", "in_combat", "_sample_timer",
+                     "ensure_route_panel", "select_route", "in_combat", "_sample_timer",
                      "combat_once", "log_info", "log_error"):
             setattr(task, name, Mock(return_value=True))
         return task

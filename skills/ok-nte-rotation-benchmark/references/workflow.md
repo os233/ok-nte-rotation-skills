@@ -109,3 +109,7 @@ $once = $job + @('--expected-pid', $ready.pid, '--expected-latest', $ready.lates
 新版全站脚本在确认两场战斗和清站之后调用宿主 exit_run，结束本轮行程。不得用它放弃已有挑战。连续两帧看到队伍 HUD、无站内行线及波次、无准备页及路线图才记录 exited_to_platform 为真。未确认时报错，核实终态和空闲后查看现场，禁止自动重投。历史全站记录缺少退站字段时仍可复盘，不代表曾成功退站。
 
 exit_sec 从开始结束行程起算，包含退站复核。MCP 总时长包含退站。比较旧版时另列扣除 exit_sec 的时长。战斗末帧、清站双帧读数和退站分开记录。转向索敌日志中的 4.5 秒是预算，须对齐实际退出时间及成绩弹窗或切线证据。
+
+## 预检权限与退出服务
+
+使用支持 `preflight --target-exe` 的编排工具。测轴自动核对 HTGame.exe 和 MCP 的令牌提升状态，检查缺失时拒绝提交。终态确认空闲后，仅对本轮启动且独占的服务使用 `mcp_cli.py --project . close --expected-pid PID --expected-latest ID`。服务退出后核对备份与临时文件再还原。

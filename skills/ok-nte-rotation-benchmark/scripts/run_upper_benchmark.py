@@ -1,7 +1,11 @@
 """MCP run-task entry for one upper half, starting on the route map."""
 
+import hashlib
+import json
 import os
+import sys
 from collections import deque
+from pathlib import Path
 
 from src.events import communicate
 from src.sound_trigger.SoundCombatContext import SoundCombatContext
@@ -14,7 +18,6 @@ from ok_import.trackless_realm.trackless_realm import (
     PRESET_MIN_TEAM,
     ROUTE_SPECIAL,
     ROUTE_STATION_COUNT,
-    RoundAbort,
     TracklessRealmTask,
     formation_slot_has_avatar,
 )
@@ -53,6 +56,29 @@ class _CombatExecutorView:
 
     def __getattr__(self, name):
         return getattr(self.executor, name)
+
+
+def rotation_sources(loaded):
+    """Read installed source metadata after combat without importing character code."""
+    rows = []
+    for name, module in loaded:
+        source = getattr(sys.modules.get(module), "__file__", None)
+        row = {"class": name, "sha256": None, "version": None}
+        rows.append(row)
+        if not source:
+            continue
+        path = Path(source)
+        try:
+            row["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+            manifest = path.with_name("team.json")
+            if manifest.is_file():
+                data = json.loads(manifest.read_bytes())
+                version = data.get("version") if isinstance(data, dict) else None
+                if isinstance(version, str) and len(version) <= 48:
+                    row["version"] = version
+        except (OSError, ValueError):
+            row["metadata_error"] = True
+    return rows
 
 
 class Task(TracklessRealmTask):
@@ -204,6 +230,8 @@ class Task(TracklessRealmTask):
         self._elapsed = round(self.clock.now() - start, 2)
         self.log_info(f"REACHED_LOWER_HALF=True elapsed_sec={self._elapsed}")
 
+        exit_start = self.clock.now()
+        self._exit_sec = None
         if self._exit_after_upper:
             self._station_quit_ok = False
             try:
@@ -213,6 +241,7 @@ class Task(TracklessRealmTask):
             except Exception as exc:
                 self.log_error("EXITED_TO_PLATFORM=False", exc)
                 raise
+            self._exit_sec = round(self.clock.now() - exit_start, 2)
             self.log_info("EXITED_TO_PLATFORM=True")
 
     def _esc_quit_station(self):
@@ -276,17 +305,7 @@ class Task(TracklessRealmTask):
             sound = self._ensure_sound_ready()
             self.start_rounds()
             self._reset_combat_state()
-            if not self.is_route_panel_open():
-                try:
-                    self.open_route_panel()
-                except RoundAbort:
-                    self.ensure_main(in_world=True)
-                    try:
-                        self.open_route_panel()
-                    except RoundAbort:
-                        self.open_rail_realm_page()
-                        self.travel_to_platform(ROUTE_SPECIAL)
-                        self.open_route_panel()
+            self.ensure_route_panel(ROUTE_SPECIAL)
             self.select_route(ROUTE_SPECIAL)
             self.run_station(ROUTE_SPECIAL, station, first=True)
             return {
@@ -299,6 +318,8 @@ class Task(TracklessRealmTask):
                 "combat_timeout": self._timeout,
                 "poll_interval": self._interval,
                 "loaded_chars": self._loaded,
+                "sources": rotation_sources(self._loaded),
+                "exit_sec": self._exit_sec,
                 "sound": sound,
                 "sound_actions": self.sound_action_seq,
                 "hud_sample_count": self._sample_count,

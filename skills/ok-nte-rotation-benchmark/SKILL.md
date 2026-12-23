@@ -117,7 +117,7 @@ Q 技能演出可能暂停 HUD 倒计时，战斗墙钟仍在计时。低 DPS �
 
 使用配套新版 MCP CLI。workflow 的 start 和 submit 预检会自动预热截图。服务已在线时也可独立执行 `workflow.py --project . --cli <mcp_cli.py> warmup`，无需改队或进入战斗。核实 PID、`capture_ready=true`、`cached=false` 和目标窗口。正式执行由 MCP 在 run-task 前复核新帧，最多尝试三次截图。失败查 guide 和窗口，不自动重投。
 
-`run_upper_benchmark.py` 打开路线图失败后先用 `ensure_main(in_world=True)` 恢复，再原地重试一次 `open_route_panel()`，仍失败才传送。入战前每轮先用 `handle_buff_popup()` 处理每日增益弹窗，再走向触发点。
+两种入口均调用插件 `ensure_route_panel`。1.0.2 在连续无交互且画面停滞时直接走传送恢复。按条件查询单上行历史加 `--mode upper`。入战前每轮先用 `handle_buff_popup()` 处理每日增益弹窗，再走向触发点。
 
 命令行 MCP 可能未启动 GUI 使用的声音服务。脚本尊重全局声音开关，开启时通过项目启动事件初始化运行时并等待监听线程，失败会在进站前停止。声音测轴须同时确认 `BENCH_SOUND=listening` 和 `BENCH_SOUND_ACTIONS > 0`，后者是实际执行的声音动作数，不能证明触发极限闪避。复跑应保持声音设置和窗口状态一致。
 

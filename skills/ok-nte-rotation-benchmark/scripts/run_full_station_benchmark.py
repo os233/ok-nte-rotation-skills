@@ -1,6 +1,10 @@
 """MCP run-task entry for both halves, starting on the route map."""
 
+import hashlib
+import json
 import os
+import sys
+from pathlib import Path
 
 from src.events import communicate
 from src.sound_trigger.SoundCombatContext import SoundCombatContext
@@ -87,6 +91,29 @@ class _CombatExecutorView:
 
     def __getattr__(self, name):
         return getattr(self.executor, name)
+
+
+def rotation_sources(loaded):
+    """Read installed source metadata after combat without importing character code."""
+    rows = []
+    for name, module in loaded:
+        source = getattr(sys.modules.get(module), "__file__", None)
+        row = {"class": name, "sha256": None, "version": None}
+        rows.append(row)
+        if not source:
+            continue
+        path = Path(source)
+        try:
+            row["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+            manifest = path.with_name("team.json")
+            if manifest.is_file():
+                data = json.loads(manifest.read_bytes())
+                version = data.get("version") if isinstance(data, dict) else None
+                if isinstance(version, str) and len(version) <= 48:
+                    row["version"] = version
+        except (OSError, ValueError):
+            row["metadata_error"] = True
+    return rows
 
 
 class Task(TracklessRealmTask):
@@ -323,17 +350,7 @@ class Task(TracklessRealmTask):
             sound = self._ensure_sound_ready()
             self.start_rounds()
             self._reset_combat_state()
-            if not self.is_route_panel_open():
-                try:
-                    self.open_route_panel()
-                except RoundAbort:
-                    self.ensure_main(in_world=True)
-                    try:
-                        self.open_route_panel()
-                    except RoundAbort:
-                        self.open_rail_realm_page()
-                        self.travel_to_platform(ROUTE_SPECIAL)
-                        self.open_route_panel()
+            self.ensure_route_panel(ROUTE_SPECIAL)
             self.select_route(ROUTE_SPECIAL)
             self.run_station(ROUTE_SPECIAL, station, first=True)
             upper, lower = self._halves["upper"], self._halves["lower"]
@@ -355,6 +372,7 @@ class Task(TracklessRealmTask):
                 "upper_team": team,
                 "lower_team": lower_team,
                 "total_elapsed_sec": round(upper.elapsed + lower.elapsed, 2),
+                "sources": rotation_sources(upper.loaded + lower.loaded),
                 "upper": upper.result(),
                 "lower": lower.result(),
             }

@@ -1,4 +1,4 @@
-"""Offline full-station timeline. Keep raw log lines and local paths out of reports."""
+"""Offline upper and full-station timeline. Keep raw log lines and local paths out of reports."""
 
 import csv
 import json
@@ -25,12 +25,14 @@ BRANCHES = {
     "Target lost for 1s": "rotate_search",
 }
 FIELDS = {
+    "navigation_s": "进站导航秒", "formation_s": "站点选择与编队秒", "load_s": "载入至首个场景信号秒",
+    "searches": "列车寻路次数", "misses": "交互超时次数", "teleports": "站台传送次数",
     "upper_walks": "上行寻路次数", "lower_walks": "下行寻路次数",
     "upper_entry_s": "上行进场秒", "lower_entry_s": "下行进场秒",
     "upper_load_s": "上行至加载秒", "lower_load_s": "下行至加载秒",
     "upper_fight_s": "上行实战秒", "lower_fight_s": "下行实战秒",
     "fight_s": "实战合计秒", "upper_hud_s": "上行倒计时跨度秒",
-    "lower_hud_s": "下行倒计时跨度秒", "hud_s": "全站倒计时跨度秒",
+    "lower_hud_s": "下行倒计时跨度秒", "hud_s": "本轮倒计时跨度秒",
     "recheck_s": "上行复核至退出秒", "post_combat_s": "退出至下行秒",
     "handoff_s": "复核至下行秒", "lower_recoveries": "下行全区找回次数",
     "lower_timeouts": "下行跟踪超时次数", "lower_reversals": "下行反转停步次数",
@@ -41,8 +43,9 @@ FIELDS = {
 }
 
 
-def timeline(path):
+def timeline(path, *, upper_only=False):
     times = {}
+    searches = misses = teleports = 0
     observed = set()
     walks = {"upper": 0, "lower": 0}
     side = None
@@ -61,7 +64,33 @@ def timeline(path):
                 day += 86400000
             previous = now
             now += day
-            if "Task:进入半场: " in line:
+            if "Task:开始轨外之境" in line:
+                times["navigation"] = now
+            if "navigation" in times and "station" not in times:
+                searches += "寻找幽灵号列车交互点" in line
+                misses += "wait_until timeout" in line and "BaseNTETask.find_interac" in line
+                teleports += "已点击传送, 等待到达轨外之境站台" in line
+                if "站台连续无交互且画面停滞" in line:
+                    observed.add("stalled")
+            if re.search(r"Task:进入 .*环线 第[0-9]+站", line):
+                times.setdefault("station", now)
+            if "已点击开始挑战" in line:
+                times.setdefault("challenge", now)
+            if "challenge" in times and ("走向波次触发点" in line or "检测到 buff 介绍" in line):
+                times.setdefault("scene", now)
+            if "REACHED_LOWER_HALF=True" in line:
+                times["handoff"] = now
+            if "EXITED_TO_PLATFORM=True" in line:
+                times["exit"] = now
+            if "转向搜敌回调复核转场" in line:
+                observed.add("turn_callback")
+            if upper_only and "已点击开始挑战" in line:
+                side = "upper"
+                times["upper"] = now
+            if upper_only and "REACHED_LOWER_HALF=True" in line:
+                times["lower"] = now
+                side = None
+            if "Task:进入半场: " in line and not upper_only:
                 side = "upper" if "上行线" in line else "lower" if "下行线" in line else None
                 if side in times:
                     ambiguous = True
@@ -110,6 +139,12 @@ def timeline(path):
         return None
 
     row = {
+        "navigation_s": span("navigation", "station"),
+        "formation_s": span("station", "challenge"), "load_s": span("challenge", "scene"),
+        "exit_s": span("handoff", "exit"),
+        "searches": searches if "navigation" in times else None,
+        "misses": misses if "navigation" in times else None,
+        "teleports": teleports if "navigation" in times else None,
         "observed": sorted(observed), "ambiguous": ambiguous,
         "recheck_s": span("start", "end"), "post_combat_s": span("end", "lower"),
         "handoff_s": span("start", "lower") if span("start", "end") is not None else None,
@@ -131,19 +166,22 @@ def timeline(path):
 def metrics(data, path):
     from summarize_benchmark import seconds
 
-    row = timeline(path)
-    for side, half in data["halves"].items():
+    row = timeline(path, upper_only=data["mode"] == "upper")
+    row["sources"] = data["sources"]
+    halves = data.get("halves", {"upper": data})
+    for side, half in halves.items():
         row[side + "_entry_s"] = half.get("entry_sec")
         row[side + "_fight_s"] = half["elapsed_sec"]
         row[side + "_hud_s"] = half["hud_seconds"]
-    lower = data["halves"]["lower"]
+    lower = halves.get("lower", {})
     row.update(
         settlement_s=lower.get("settlement_sec"), remaining_s=seconds(lower.get("settlement_hud")),
-        fight_s=data["elapsed_sec"], wall_s=data["mcp_wall_sec"], exit_s=data.get("exit_sec"),
+        fight_s=data["elapsed_sec"], wall_s=data["mcp_wall_sec"],
+        exit_s=data["exit_sec"] if data["exit_sec"] is not None else row["exit_s"],
         hud_s=data["hud_seconds"],
     )
     for key in FIELDS:
-        value = row[key]
+        value = row.get(key)
         if type(value) not in (float, int) or not math.isfinite(value) or value < 0:
             row[key] = None
     return row
@@ -151,6 +189,10 @@ def metrics(data, path):
 
 def diagnose(row, delta):
     notes = []
+    if row["misses"]:
+        notes.append("站台交互超时, 检查初始朝向和重复前进")
+    if row["teleports"] and row["misses"] and row["navigation_s"] is not None:
+        notes.append("交互失败后传送恢复, 单独核对进站时间")
     for side, label in (("upper", "上行"), ("lower", "下行")):
         if (row[side + "_walks"] or 0) > 1:
             notes.append(label + "重复寻路, 分查波次停步和丢标")
@@ -159,7 +201,10 @@ def diagnose(row, delta):
     if row["lower_timeouts"] or row["lower_reversals"] or "rotate_search" in row["observed"]:
         notes.append("核对边缘方向、反转松键和旋转搜索, 全区找回次数不等于反转次数")
     if row["target_failures"]:
-        notes.append("上行索敌失败, 核对后续下行加载与敌人信号")
+        if row["handoff_s"] is not None:
+            notes.append("上行索敌失败后已确认换线, 核对转场等待")
+        else:
+            notes.append("上行索敌失败, 核对后续下行加载与敌人信号")
     if (row["first_click_s"] or 0) >= 5:
         notes.append("首次点击延迟, 核对收尾角色、战后切人和队伍遮挡")
     if (row["clicks"] or 0) > 1:
@@ -200,7 +245,9 @@ def select_runs(root, args):
             result.get("station") == args.station
             and result.get("upper_team") == args.upper
             and result.get("lower_team") == args.lower
-            and result.get("mode") in ("full", "station", "full_station")
+            and result.get("mode") in (
+                ("upper",) if args.mode == "upper" else ("full", "station", "full_station")
+            )
             and type(created) in (float, int) and math.isfinite(created)
         ):
             found.append((created, path.parent.name))
@@ -211,7 +258,7 @@ def history(args, validate_id, reasons):
     root = args.project / "logs/mcp"
     ids = [validate_id(rid) for rid in select_runs(root, args)]
     if not ids or len(set(ids)) != len(ids):
-        raise ValueError("no matching full runs or duplicate run ID")
+        raise ValueError("no matching runs or duplicate run ID")
     rows, excluded = [], {}
     reference = None
     for rid in ids:
@@ -222,8 +269,10 @@ def history(args, validate_id, reasons):
         try:
             data = summarize(folder, require_id=True)
             problems = reasons(data)
-            if data["diagnostic"] or data["station_incomplete"] or data["mode"] == "upper":
-                problems.append("requires full timing run")
+            if data["diagnostic"] or data["station_incomplete"]:
+                problems.append("requires complete timing run")
+            if args.mode and (args.mode == "upper") != (data["mode"] == "upper"):
+                problems.append("mode mismatch")
             if data["exited_to_platform"] is not True:
                 problems.append("exit unconfirmed")
             if reference and not problems:
@@ -261,10 +310,11 @@ def history(args, validate_id, reasons):
                            "min": min(values), "max": max(values)}
     scope = {k: reference[k] for k in ("station", "upper_team", "lower_team")} if reference else {}
     result = {
+        "mode": reference["mode"] if reference else None,
         "submitted": False, "scope": scope, "versions_verified": False,
         "runs": rows, "excluded": excluded, "stats": trends,
         "inspect_ids": [r["run_id"] for r in rows if r["inspect"] or r["hud_diagnostics"]],
-        "unobserved": sorted(set(BRANCHES.values()) - {x for r in rows for x in r["observed"]}),
+        "unobserved": sorted((set(BRANCHES.values()) | {"stalled", "turn_callback"}) - {x for r in rows for x in r["observed"]}),
         "requested": args.latest or len(ids),
         "comparison": "first" if args.vs_first else "previous",
         "next": "inspect_exclusions" if excluded or (args.latest and len(rows) < args.latest)
@@ -287,6 +337,7 @@ def export(directory, result):
                              *(row["delta"].get(k) for k in FIELDS),
                              " ".join(row["observed"]), " / ".join(row["notes"])])
     labels = {
+        "stalled": "站台停滞", "turn_callback": "转向搜敌回调",
         "hidden_first": "首帧隐藏", "hud_faded": "复核中界面消失",
         "early_exit": "提前退出", "final_wave": "末波复核", "fresh_wave": "波次换帧",
         "zero_continue": "零波续走", "marker_resumed": "直走找回标记",
@@ -298,7 +349,7 @@ def export(directory, result):
     last_id = rows[-1]["run_id"]
     base_id = rows[-1]["baseline"] or "无"
     lines = [
-        f"# 第 {scope['station']} 站复盘 · 上行队 {scope['upper_team']} "
+        f"# {'单上行' if result['mode'] == 'upper' else '全站'} · 第 {scope['station']} 站复盘 · 上行队 {scope['upper_team']} "
         f"/ 下行队 {scope['lower_team']}",
         "",
         f"有效 {len(rows)} / 请求 {result['requested']}。未核实包版本。空白代表缺证据。",
