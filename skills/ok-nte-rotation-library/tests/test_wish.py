@@ -141,6 +141,25 @@ class Wishes(unittest.TestCase):
         self.assertEqual(wish.plan("队3别实机交给CodeBuddy")["intent"]["execution"], "no_submit")
         self.assertEqual(wish.plan("队3实机交给CodeBuddy")["intent"]["execution"], "preflight_only")
 
+    def test_terminal_distinguishes_lane_presets_from_roster(self):
+        for station in ("第十二层", "12站", "终点站"):
+            result = wish.plan(f"队3 {station}上行预设2中行线编队3下行预设4 全站实跑")
+            self.assertEqual([c["id"] for c in result["teams"]], [3])
+            self.assertEqual(result["intent"]["station"], 12)
+            self.assertEqual(result["intent"]["mode"], "terminal")
+            self.assertEqual(result["intent"]["presets"], {"upper": 2, "middle": 3, "lower": 4})
+            self.assertFalse(any(r.endswith(" submit") for r in result["routes"]))
+        duplicate = wish.plan("第12层上行预设2中行预设2下行预设4 队3验轴")
+        self.assertTrue(duplicate["confirm_slots"])
+        self.assertEqual(duplicate["intent"]["execution"], "no_submit")
+        result = wish.plan("只读复盘12层三队中行线")
+        self.assertFalse(result["teams"])
+        self.assertTrue(any(r.endswith(" terminal") for r in result["routes"]))
+        self.assertFalse(any(r.endswith((" guide", " submit")) for r in result["routes"]))
+        self.assertFalse(wish.plan("轨外之境三队复盘")["teams"])
+        self.assertEqual(wish.plan("第12层第3队复盘")["teams"][0]["id"], 3)
+        self.assertEqual(wish.plan("第11站队3上行测轴")["intent"]["mode"], "upper")
+
     def test_cards(self):
         cards = wish.plan("队伍列表")["teams"]
         self.assertEqual(len({c["id"] for c in cards}), len(cards))

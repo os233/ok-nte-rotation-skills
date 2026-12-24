@@ -306,6 +306,8 @@ class Task(TracklessRealmTask):
         if os.getenv("OK_NTE_BENCH_ALLOW_LEAVE_STATION", "0") not in ("0", "1"):
             raise ValueError("OK_NTE_BENCH_ALLOW_LEAVE_STATION must be 0 or 1")
         station = _setting("STATION", 12, 1, ROUTE_STATION_COUNT[ROUTE_SPECIAL])
+        if station == 12 and hasattr(TracklessRealmTask, "_run_terminal"):
+            raise ValueError("Three-lane terminal requires independent records, not a half run")
         team = _setting("UPPER_TEAM", 3, PRESET_MIN_TEAM, PRESET_MAX_TEAM)
         lower_team = _setting("LOWER_TEAM", 2, PRESET_MIN_TEAM, PRESET_MAX_TEAM)
         timeout = _setting("COMBAT_TIMEOUT", 360, 1, 600)

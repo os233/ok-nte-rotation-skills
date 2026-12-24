@@ -1,5 +1,22 @@
 # 测轴和验轴操作
 
+## 三路终点站
+
+以下命令只读本机文件。`$flow` 是本技能的 scripts/workflow.py，`$cli` 是编排技能的 scripts/mcp_cli.py。先用 recover 核对 ID 归属，按旧到新传入。旧赛季的上下半场样本单独用 history。
+
+```powershell
+.\.venv\Scripts\python.exe $flow --project . terminal-plan
+.\.venv\Scripts\python.exe $flow --project . terminal-plan --times 00:44 02:13 - --lower 4
+.\.venv\Scripts\python.exe $flow --project . --cli $cli terminal $failedRun $resumedRun
+```
+
+- `terminal-plan` 读取 TracklessRealmTask.json。未设置的预设按插件 1.0.13 的上 2、中 3、下 4 补齐。参数 `--upper`、`--middle`、`--lower` 只模拟本次方案。沿用已有编队时不套预设，另核对游戏四人槽序与角色实现。没有成绩时按三路全待打检查。传入按上、中、下排序的游戏保存用时，未通关写 `-`。只在待打行线之间查重。预设不重号仍需核对角色互斥。
+- 每路 300 秒，通关用时须小于 150 秒。02:30 仍需补打。报告使用 `after` 的保存秒数，`remaining_sec` 由 300 减去用时。战斗调用 `combat_calls_sec` 包含动画等墙钟开销，任务 `wall_sec` 还含导航和等待。不能用两者反推通关用时。成绩相同且无进场证据不能算新样本。三路均达标不自动重置。
+- `terminal` 需要带分路标记的验收记录。任务 INFO 行用 `TERMINAL version=1.0.13 before=字典`、`TERMINAL loaded=下行线`、`SEASON_COMBAT=51.313`、`TERMINAL after=字典`。字典包含上行线、中行线、下行线三个键，值是整数秒或 null。成功回执的 times 必须与末次成绩一致。兼容 REAL 加数字的旧标记。普通插件日志若缺标记，查现场和原记录，不补造数据。
+- 补给只从 `current=SupplyPanel(...)` 与 `after action=SupplyPanel(...)` 的余额读数推算本条记录内的 `balance_drop`。读数不足或回升时为 null。预留、按键与回执中的空扣费表都不能证明实际消费。跨中断先确认游戏余额、本路装备和已用额度，避免重复消费。核对插件实际加载版本、临时适配和完整实战分别覆盖了什么。
+- 退出码 2 时查 `error`、`conflicts` 或 `inspect_ids`。涉及失败、仍待补打或交易的记录逐条复核，已达标路线发生变化则停止比较。退出码 0 也不表示在线空闲或允许提交。
+
+
 路径和服务环境按 [SKILL.md](../SKILL.md) 设置。`$SkillRoot` 指向含有 `workflow.py` 的测轴技能根目录。只读复盘可直接跳到第三步。每轮在新入口和旧版 `run-task` 中任选一个。旧版加 `--wait` 时可能依次输出提交、等待两份 JSON。
 
 ## 单测上行时下行被清空
@@ -18,7 +35,7 @@
 $cli = "$HOME/.codex/skills/ok-use-ok-mcp-orchestration/scripts/mcp_cli.py"
 $flow = "$SkillRoot/scripts/workflow.py"
 .\.venv\Scripts\python.exe $cli --project . guide
-.\.venv\Scripts\python.exe $flow --project . --cli $cli start --mode upper --station 12 --upper 6 --wait-ready 60
+.\.venv\Scripts\python.exe $flow --project . --cli $cli start --mode upper --station 11 --upper 6 --wait-ready 60
 .\.venv\Scripts\python.exe $cli --project . preflight --check-mcp
 .\.venv\Scripts\python.exe $cli --project . assert-idle --check-mcp
 ```
@@ -35,16 +52,16 @@ $flow = "$SkillRoot/scripts/workflow.py"
 
 ## 1. 预检和单次提交
 
-先记录已验证包、候选包版本和本轮唯一变量。核实授权、窗口、路线图、槽位、装备、实现和声音开关。服务启动前设置站点及预设，示例使用第 12 站、上行队伍 6、下行变量留空。上行单测须关闭常驻自动战斗，全站须关闭固定队伍。
+先记录已验证包、候选包版本和本轮唯一变量。核实授权、窗口、路线图、槽位、装备、实现和声音开关。服务启动前设置站点及预设，示例假定第 11 站已确认是双半场、上行队伍 6、下行变量留空。上行单测须关闭常驻自动战斗，全站须关闭固定队伍。
 
 ```powershell
 $flow = Join-Path $SkillRoot 'scripts/workflow.py'
 $online = @($flow, '--project', $ProjectRoot, '--cli', $McpCli)
-$plan = @('submit', '--mode', 'upper', '--station', '12', '--upper', '6')
+$plan = @('submit', '--mode', 'upper', '--station', '11', '--upper', '6')
 & $ProjectPython @online @plan
 ```
 
-检查 `submitted=false`、`state=ready` 和 PID。预检读取本地配置并核对服务在线、空闲及 PID 一致性，无法看到进程内全部设置。全站将 `$plan` 换为 `@('submit','--mode','full','--station','12','--upper','3','--lower','2')`。单上行补下行阵容时也要传对应的 `--lower`。
+检查 `submitted=false`、`state=ready` 和 PID。预检读取本地配置并核对服务在线、空闲及 PID 一致性，无法看到进程内全部设置。全站将 `$plan` 换为 `@('submit','--mode','full','--station','11','--upper','3','--lower','2')`。单上行补下行阵容时也要传对应的 `--lower`。
 
 确认允许本轮输入后单独执行一次。脚本复查空闲，只提交一次临时任务。任务在游戏操作前核对服务实际站号、两队预设、`ALLOW_LEAVE_STATION=0` 和单上行 `EXIT_AFTER_UPPER=1`。参数不会改写服务环境或启动服务。
 
@@ -86,7 +103,7 @@ $flow = Join-Path $SkillRoot 'scripts/workflow.py'
 预检不带 `--execute`。从返回的 `pid` 和 `latest_id` 生成一次性委派参数，空记录用点号。沿用本次确认的站点和上下行参数。下面的数组由执行者使用一次，父 Agent 不再执行。
 
 ```powershell
-$job = @('submit','--mode','upper','--station','12','--upper','6')
+$job = @('submit','--mode','upper','--station','11','--upper','6')
 $ready = & $ProjectPython $flow --project . --cli $cli @job | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or $ready.state -ne 'ready') { throw 'Preflight failed' }
 $once = $job + @('--expected-pid', $ready.pid, '--expected-latest', $ready.latest_id, '--execute')
@@ -98,7 +115,7 @@ $once = $job + @('--expected-pid', $ready.pid, '--expected-latest', $ready.lates
 
 队伍 6 复盘先看 `handoff` 的白闪时长、补等、稳定满标和无 Q 消耗或超时次数。未采到白闪不能推断它在何时出现。区分调用次数、发键、实际释放、跳字、资源消耗与切人确认。用同一时间轴对齐日志和裁剪帧。旧实验中满标可早于第三段命中，松手后仍有尾伤。不要把一组角色的时间阈值推广给其他队伍。
 
-## 第 12 站双队计时
+## 旧版第 12 站双队计时
 
 上行 entry_sec 从进入 fight_station 开始，下行从确认切线开始，均到首次 combat_once。进场包含识别和寻路重试。全站 elapsed_sec 只累计各半场战斗调用，单上行原有 elapsed_sec 包含确认切线。MCP 总时间还包含编队和加载。
 

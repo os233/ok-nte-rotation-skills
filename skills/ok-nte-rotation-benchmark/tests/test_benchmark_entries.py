@@ -32,6 +32,12 @@ def load(path):
 
 
 class Entries(unittest.TestCase):
+    def test_two_half_entries_refuse_three_lane_terminal_before_game_input(self):
+        with patch.object(Host, "_run_terminal", create=True), patch.dict(os.environ, clear=True):
+            for path in ENTRIES:
+                with self.subTest(path=path), self.assertRaisesRegex(ValueError, "terminal"):
+                    load(path)["Task"]().run()
+
     def test_source_metadata_uses_loaded_module_without_paths(self):
         import hashlib
         import tempfile

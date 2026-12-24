@@ -267,6 +267,8 @@ class Task(TracklessRealmTask):
         if exit_after_upper not in ("0", "1"):
             raise ValueError("OK_NTE_BENCH_EXIT_AFTER_UPPER must be 0 or 1")
         station = _setting("STATION", 12, 1, ROUTE_STATION_COUNT[ROUTE_SPECIAL])
+        if station == 12 and hasattr(TracklessRealmTask, "_run_terminal"):
+            raise ValueError("Three-lane terminal requires independent records, not a half run")
         team = _setting("UPPER_TEAM", 1, PRESET_MIN_TEAM, PRESET_MAX_TEAM)
         lower_team = None
         if os.getenv("OK_NTE_BENCH_LOWER_TEAM", "").strip():

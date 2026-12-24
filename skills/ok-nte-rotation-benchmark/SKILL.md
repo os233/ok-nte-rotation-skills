@@ -1,9 +1,13 @@
 ---
 name: ok-nte-rotation-benchmark
-description: 用于测轴、验轴、显式启动测轴服务、排查切人超时与死亡标记、预检、按运行 ID 续查和多轮复盘。在 ok-nte 轨外之境进行单半场 A/B 测轴（run_upper_benchmark.py）与全站双半场验收（run_full_station_benchmark.py），采样 HUD 倒计时，汇总 MCP 日志并对比外置轴改动前后的耗时、角色动作和严格路线。也适用于只读复盘已有运行、历次验轴对比、连站 NPC 寻路耗时对比、自动诊断进场慢、隐藏 HUD 转场、结算与退站耗时。
+description: 用于三路终点站预设检查、分路成绩与补给中断复盘、测轴、验轴、显式启动测轴服务、排查切人超时与死亡标记、预检、按运行 ID 续查和多轮复盘。在 ok-nte 轨外之境进行单半场 A/B 测轴（run_upper_benchmark.py）与全站双半场验收（run_full_station_benchmark.py），采样 HUD 倒计时，汇总 MCP 日志并对比外置轴改动前后的耗时、角色动作和严格路线。也适用于只读复盘已有运行、历次验轴对比、连站 NPC 寻路耗时对比、自动诊断进场慢、隐藏 HUD 转场、结算与退站耗时。
 ---
 
-# 轨外之境单半场与全站双半场测轴
+# 轨外之境测轴与终点站复盘
+
+**先分清站型。** 新版限时第 12 站分三路独立结算，先用 [终点站预检与复盘](references/workflow.md#三路终点站) 的 `terminal-plan` 核对待打路线。`terminal` 只读原 ID，区分成绩、战斗调用、任务总耗时与补给余额差。下文的 `upper` 和 `full` 只用于已核实的双半场站点，旧第 12 站的双半场记录仍可用 history 查。三路实战走宿主轨外之境插件，未授权不重置、不兑换。
+
+## 双半场测轴
 
 用 `run_upper_benchmark.py` 迭代上行轴，严格确认转入下行后默认退回站台。用 `run_full_station_benchmark.py` 连打上下行，确认清站后结束行程并复核回到站台。全站运行包含退站操作，启动前确认用户允许结束本轮行程。
 
@@ -69,7 +73,7 @@ description: 用于测轴、验轴、显式启动测轴服务、排查切人超�
 
 | 变量 | 默认（单半场 / 全站） | 范围 |
 | --- | ---: | --- |
-| OK_NTE_BENCH_STATION | 12 | 限时环线站号 1–12 |
+| OK_NTE_BENCH_STATION | 12 | 限时环线站号 1–12，三路版须另选已确认的双半场站 |
 | OK_NTE_BENCH_UPPER_TEAM | 1 / 3 | 游戏预设 1–6 |
 | OK_NTE_BENCH_LOWER_TEAM | 留空 / 2 | 游戏预设 1–6，且与 OK_NTE_BENCH_UPPER_TEAM 不同 |
 | OK_NTE_BENCH_COMBAT_TIMEOUT | 360 / 360 | 每半场战斗墙钟 1–600 整秒，不含准备与转场等待 |

@@ -70,6 +70,11 @@ def latest_id(runs):
 
 
 def validate_plan(args):
+    plugin = args.project / "ok_import/trackless_realm/trackless_realm.py"
+    if args.station == 12 and plugin.is_file() and re.search(
+        r"(?m)^\s*def _run_terminal\(", plugin.read_text("utf-8-sig")
+    ):
+        raise ValueError("use terminal-plan for three independent lanes; no half run submitted")
     if args.upper == args.lower or (args.mode == "full" and args.lower is None):
         raise ValueError("full needs a lower team; upper and lower must differ")
     if args.mode == "upper":
@@ -411,6 +416,12 @@ def main(argv=None):
     report.add_argument("--baseline")
     report.add_argument("--diagnostic", action="store_true", help="evidence only, no speed vote")
     report.add_argument("--rollback-seconds", type=float, default=DEFAULT_ROLLBACK_SECONDS)
+    check = commands.add_parser("terminal-plan", help="offline pending lanes and preset conflicts")
+    check.add_argument("--times", nargs=3, metavar=("UPPER", "MIDDLE", "LOWER"))
+    for lane in ("upper", "middle", "lower"):
+        check.add_argument("--" + lane, type=int, choices=range(1, 7))
+    terminal = commands.add_parser("terminal", help="offline three-lane receipt review")
+    terminal.add_argument("ids", nargs="+")
     trip = commands.add_parser("itinerary", help="offline multi-station audit and comparison")
     trip.add_argument("ids", nargs="+")
     trip.add_argument("--output", type=Path, help="new directory for CSV and Markdown")
@@ -429,20 +440,30 @@ def main(argv=None):
         check = dependency_report(args)
         print(json.dumps(check, indent=2))
         return 2 if check["missing"] else 0
-    if args.command not in ("review", "history") and not args.cli:
+    if args.command not in ("review", "history", "terminal-plan") and not args.cli:
         parser.error("supply --cli for this command")
     try:
         if args.cli:
             args.cli = args.cli.resolve(strict=True)
-        if args.command == "itinerary":
-            from itinerary import itinerary
+        if args.command == "terminal-plan":
+            from terminal import plan as terminal_plan
+
+            data, code = terminal_plan(args)
+        elif args.command in ("itinerary", "terminal"):
 
             if len(set(args.ids)) != len(args.ids):
                 raise ValueError("duplicate run ID")
             for rid in args.ids:
                 run_id(rid)
-            data = itinerary(args, mcp(args, "audit", *args.ids))
-            code = 0
+            audit = mcp(args, "audit", *args.ids)
+            if args.command == "terminal":
+                from terminal import review as terminal_review
+
+                data, code = terminal_review(args, audit)
+            else:
+                from itinerary import itinerary
+
+                data, code = itinerary(args, audit), 0
         elif args.command == "history":
             from station_history import history
 

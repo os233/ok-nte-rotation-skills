@@ -40,6 +40,97 @@ class Workflow(unittest.TestCase):
             "capture_ready": True, "pid": 4, "cached": False, "submitted": False,
         }
 
+    def test_three_lanes_block_half_submission_before_mcp(self):
+        path = self.root / "ok_import/trackless_realm/trackless_realm.py"
+        path.parent.mkdir(parents=True)
+        path.write_text("def _run_terminal(self, records): raise RuntimeError")
+        with patch.object(wf, "mcp") as call:
+            for operation in (wf.start, wf.submit):
+                with self.assertRaisesRegex(ValueError, "terminal-plan"):
+                    operation(self.args)
+            call.assert_not_called()
+
+    def test_terminal_review_requires_matching_audit_and_unique_ids(self):
+        args = ["--project", str(self.root), "--cli", __file__, "terminal", "one"]
+        invalid = {"scope": "local", "submitted": False, "runs": [{"run_id": "other"}]}
+        with patch.object(wf, "mcp", return_value=invalid) as call, redirect_stdout(io.StringIO()):
+            self.assertEqual(wf.main(args + ["one"]), 2)
+            self.assertEqual(wf.main(args + ["../two"]), 2)
+            call.assert_not_called()
+            self.assertEqual(wf.main(args), 2)
+            self.assertEqual(call.call_args.args[1:], ("audit", "one"))
+
+    def test_terminal_plan_uses_only_pending_presets(self):
+        cfg = self.root / "configs/TracklessRealmTask.json"
+        cfg.write_text(json.dumps({"上行线预设队伍": 3, "下行线预设队伍": 2}))
+        original = cfg.read_bytes()
+        with patch.object(wf, "mcp") as call:
+            def plan(*options):
+                with redirect_stdout(io.StringIO()) as out:
+                    rc = wf.main(["--project", str(self.root), "terminal-plan", *options])
+                return rc, json.loads(out.getvalue())
+            self.assertEqual(plan()[0], 2)
+            self.assertEqual(plan("--upper", "4")[0], 0)
+            rc, data = plan("--times", "00:44", "02:30", "-")
+            self.assertEqual(rc, 0)
+            self.assertEqual(data["pending"], ["中行线", "下行线"])
+            self.assertEqual(data["presets"], {"上行线": 3, "中行线": 3, "下行线": 2})
+            self.assertFalse(data["submitted"])
+            self.assertEqual(plan("--times", "00:44", "02:60", "-")[0], 2)
+            self.assertEqual(cfg.read_bytes(), original)
+            cfg.write_text(json.dumps({"终点站沿用已有编队": True}))
+            self.assertEqual(plan()[1]["presets"], {})
+            self.assertEqual(plan("--middle", "1")[0], 2)
+            self.assertEqual(plan("--times", "00:44", "02:13", "00:24")[1]["next"], "skip")
+            call.assert_not_called()
+
+    def test_terminal_replay_separates_attempt_from_saved_time_and_charge(self):
+        from terminal import read_run
+
+        d = self.root / "logs/mcp/demo"
+        d.mkdir(parents=True)
+        before = {"上行线": 44, "中行线": 133, "下行线": None}
+        after = {**before, "下行线": 24}
+        status = dict(run_id="demo", state="failed", result=None)
+        audit = dict(run_id="demo", state="failed", wall_sec=99)
+        log = "01:01:01.001 INFO Task:REAL12 version=1.0.12 before=" + str(before) + "\n"
+        log += "01:01:02.001 INFO Task:REAL12 current="
+        log += "SupplyPanel(name='a', balance=800, action='兑换')\n"
+        log += "01:01:03.001 INFO Task:REAL12 supply button=790 reserved={'下行线': 200}\n"
+
+        def check():
+            (d / "status.json").write_text(json.dumps(status))
+            (d / "run.log").write_text(log, encoding="utf8")
+            return read_run(d, audit)
+
+        self.assertIsNone(check()["balance_drop"])
+        log += "01:01:04.001 INFO Task:REAL12 after action="
+        log += "SupplyPanel(name='a', balance=600, action='使用')\n"
+        self.assertEqual(check()["balance_drop"], 200)
+        self.assertIsNone(check()["after"])
+        log += "01:01:05.001 INFO Task:REAL12 loaded=下行线 active=下行线\n"
+        log += "01:01:06.001 INFO Task:SEASON_COMBAT=51.313\n"
+        log += "01:01:07.001 INFO Task:REAL12 after=" + str(after) + " charges={}\n"
+        status.update(state="succeeded", result=str({"times": after}))
+        audit.update(state="succeeded")
+        row = check()
+        self.assertEqual(row["after"]["下行线"], 24)
+        self.assertEqual(row["combat_calls_sec"], [51.313])
+        self.assertEqual(row["remaining_sec"], {"上行线": 256, "中行线": 167, "下行线": 276})
+        self.assertEqual(row["wall_sec"], 99)
+        self.assertEqual(row["changed"], ["下行线"])
+        self.assertEqual(row["pending"], [])
+        status["result"] = str({"times": before})
+        with self.assertRaises(ValueError):
+            check()
+        status["result"] = str({"times": after})
+        log = log.replace("'上行线': 44", "'上行线': 42", 1)
+        with self.assertRaises(ValueError):
+            check()
+        status["run_id"] = "other"
+        with self.assertRaises(ValueError):
+            check()
+
     def test_itinerary_combines_local_audit_and_midnight_transfers(self):
         import subprocess
 

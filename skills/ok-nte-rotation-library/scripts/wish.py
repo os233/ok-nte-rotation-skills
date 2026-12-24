@@ -11,18 +11,28 @@ NUMBERS = str.maketrans("一二三四五六七八九", "123456789")
 
 def plan(goal):
     cards = [json.loads(f.read_text("utf8")) for f in sorted((ROOT / "teams").glob("*.json"))]
-    text = re.sub(r"\s+", "", goal).translate(NUMBERS)
-    text = re.sub(r"十([1-9]?)站", lambda m: "1" + (m[1] or "0") + "站", text)
-    halves = {"上行": "upper", "下行": "lower"}
+    text = re.sub(r"(?<=\d)\s+(?=\d+[站层])", "第", goal.translate(NUMBERS))
+    text = re.sub(r"\s+", "", text)
+    text = re.sub(r"十([1-9]?)(?=[站层])", lambda m: "1" + (m[1] or "0"), text)
+    lanes = {"上行": "upper", "中行": "middle", "下行": "lower"}
+    pattern = r"(上行|中行|下行)线?(?:预设(?:队伍)?|编队)(\d+)"
     presets = {}
     conflict = False
-    for side, number in re.findall(r"(上行|下行)线?(?:预设|编队)(\d+)", text):
-        n = int(number)
-        key = halves[side]
+    for side, preset in re.findall(pattern, text):
+        n = int(preset)
+        key = lanes[side]
         conflict |= not 1 <= n <= 6 or presets.get(key, n) != n
         presets[key] = n
-    conflict |= len(presets) == 2 and presets["upper"] == presets["lower"]
-    roster = re.sub(r"(?:上行|下行)线?(?:预设|编队)\d+", " ", text)
+    conflict |= len(set(presets.values())) != len(presets)
+    station = re.search(r"第?(\d+)[站层]", text)
+    number = int(station[1]) if station else 12 if "终点站" in text else None
+    three_lanes = any(word in text for word in ("终点站", "中行", "三路", "3队站")) or (
+        "轨外" in text and "3队" in text and "第3队" not in text
+    )
+    terminal = number == 12 or three_lanes
+    roster = re.sub(pattern, " ", text)
+    if terminal:
+        roster = re.sub(r"(?<![第\d])3队(?!伍)", " ", roster)
     ids = {int(x) for x in re.findall(r"(\d+)队(?!伍|\d)", roster)}
     for group in re.findall(r"(?:队伍?|预设|编队)(\d+(?:[、,\uFF0C和与及/]\d+)*)", roster):
         ids.update(map(int, re.findall(r"\d+", group)))
@@ -43,7 +53,6 @@ def plan(goal):
     baseline = re.search(
         r"(?:基线|基于|从|以)[:：]?v?(\d+\.\d+\.\d+)|v?(\d+\.\d+\.\d+)(?:为|作|当)基线", text, re.I
     )
-    station = re.search(r"第?(\d+)站", text)
     delegate = bool(re.search(r"(?:派|交给|让|用)codebuddy", text, re.I)) and not re.search(
         r"(?:别|不|不要|禁止)(?:实机)?(?:派|交给|让|用)codebuddy", text, re.I
     )
@@ -124,15 +133,22 @@ def plan(goal):
         steps.append("先读目标宿主 BaseChar.py 和 combat-planner.md, 再核对绑定实现与候选父版")
         routes.append("ok-nte-rotation-authoring/scripts/validate_package.py")
         steps.append("确认四槽与父版本, 只改一项, 静态验包和字节比对")
+    if terminal:
+        if review_only or resume or any(r.endswith(" review") for r in routes):
+            routes = [r for r in routes if not r.endswith(" review")]
+            routes.append("ok-nte-rotation-benchmark/scripts/workflow.py terminal")
+        elif not maintenance and (presets or not passive):
+            routes.append("ok-nte-rotation-benchmark/scripts/workflow.py terminal-plan")
+        steps.append("分路复核三队成绩和本轮操作记录, 不向双半场入口提交终点站")
     if conflict:
-        steps.append("核对上下行预设编号, 各为 1-6 且不能相同")
+        steps.append("核对各行线预设编号, 各为 1-6 且不能相同")
     delegated_live = (
         delegate and not profile and bool(re.search("实机(?:还是)?交给codebuddy", text, re.I))
     )
     live_check = not maintenance or bool(
         re.search("实跑|实机验证|实机验收|实机验轴|跑1局|跑1遍", text)
     )
-    if (
+    live_requested = (
         (delegated_live or re.search(
             "测轴|验轴|复跑"
             if profile
@@ -145,8 +161,9 @@ def plan(goal):
         and live_check
         and not missing
         and len(matches) == 1
-        and not (station and not 1 <= int(station[1]) <= 12)
-    ):
+        and not (number is not None and not 1 <= number <= 12)
+    )
+    if live_requested and not terminal:
         routes.extend(
             [
                 "ok-nte-rotation-benchmark/scripts/workflow.py doctor live",
@@ -160,7 +177,7 @@ def plan(goal):
         steps.append("若获执行授权由 CodeBuddy 单独提交一次, 父 Agent 按 ID 只读复核")
     if missing or len(matches) > 1:
         steps.append("先核对编号和槽位冲突, 不自动选队")
-    if station and not 1 <= int(station[1]) <= 12:
+    if number is not None and not 1 <= number <= 12:
         steps.append("站点超出 1-12, 核对站点")
     if not steps:
         steps.append("只读查询队伍卡与经验")
@@ -171,15 +188,16 @@ def plan(goal):
             "maintenance": maintenance,
             "write_rotation": writing,
             "baseline_version": (baseline[1] or baseline[2]) if baseline else None,
-            "station": int(station[1]) if station else None,
-            "mode": "full" if "全站" in text else "upper" if "上行" in text else None,
+            "station": number,
+            "mode": "terminal" if terminal and (three_lanes or "上行" not in text or "全站" in text)
+            else "full" if "全站" in text else "upper" if "上行" in text else None,
             "presets": presets,
             "delegate": "CodeBuddy" if delegate else None,
             "execution": (
                 "resume_only"
                 if resume and not passive
                 else "preflight_only"
-                if any(r.endswith(" submit") for r in routes)
+                if live_requested
                 else "no_submit"
             ),
         },
