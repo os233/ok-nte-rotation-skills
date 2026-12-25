@@ -160,6 +160,26 @@ class Wishes(unittest.TestCase):
         self.assertEqual(wish.plan("第12层第3队复盘")["teams"][0]["id"], 3)
         self.assertEqual(wish.plan("第11站队3上行测轴")["intent"]["mode"], "upper")
 
+    def test_single_terminal_lane_is_an_explicit_plan_only(self):
+        for goal, lane in (("第12层只测上行", "upper"), ("中行单路测轴", "middle"),
+                           ("单独测上路", "upper"), ("终点站中路测轴", "middle"),
+                           ("下行线单独验轴", "lower"), ("终点站下行测轴不重置", "lower")):
+            with self.subTest(goal=goal):
+                plan = wish.plan(goal)
+                self.assertEqual(plan["intent"]["lane"], lane)
+                self.assertEqual(plan["intent"]["station"], 12)
+                self.assertIn("ok-nte-rotation-benchmark/scripts/workflow.py lane --lane " + lane,
+                              plan["routes"])
+                self.assertEqual(plan["intent"]["execution"], "preflight_only")
+                self.assertFalse(plan["submitted"])
+        for goal in ("第12层上中下行测轴", "只读复盘12层下行测轴", "终点站中行测轴回执丢了",
+                     "12层上行下行测轴",
+                     "第11站上行测轴", "暂停终点站中行实跑", "继续迭代技能库, 加入三路测轴"):
+            with self.subTest(goal=goal):
+                plan = wish.plan(goal)
+                self.assertFalse(any(" lane --lane " in r for r in plan["routes"]))
+        self.assertFalse(any("--reset" in r for r in wish.plan("重置终点站中行测轴")["routes"]))
+
     def test_cards(self):
         cards = wish.plan("队伍列表")["teams"]
         self.assertEqual(len({c["id"] for c in cards}), len(cards))

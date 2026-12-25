@@ -49,6 +49,23 @@ def plan(args):
     }, 2 if conflicts else 0
 
 
+def rotation_evidence(result):
+    rows = []
+    sources = result.get("sources", [])
+    if not isinstance(sources, list) or len(sources) > 4:
+        raise ValueError("invalid rotation roster")
+    for item in sources:
+        if not isinstance(item, dict):
+            raise ValueError("invalid rotation metadata")
+        row = {}
+        for key, pattern in (("class", r"\w{1,100}"), ("version", r"v?\d+(\.\d+){1,3}"),
+                             ("sha256", r"[0-9a-f]{64}")):
+            value = item.get(key)
+            row[key] = value if isinstance(value, str) and re.fullmatch(pattern, value) else None
+        rows.append(row)
+    return rows
+
+
 def read_run(directory, audit):
     data = json.loads((directory / "status.json").read_text("utf-8-sig"))
     if (not isinstance(data, dict) or data.get("run_id") != directory.name
@@ -57,6 +74,7 @@ def read_run(directory, audit):
             or audit.get("run_id") != directory.name or audit.get("state") != data.get("state")):
         raise ValueError("terminal receipt changed or mismatched")
     before = after = version = None
+    target = reset = cleared = None
     balances, loaded, combat = [], [], []
     requested = False
     with (directory / "run.log").open(encoding="utf-8-sig", errors="replace") as stream:
@@ -74,12 +92,28 @@ def read_run(directory, audit):
                     raise ValueError("ambiguous terminal baseline")
                 version, before = start[1], parse_result(start[2])
                 pending(before)
+            elif selected := re.fullmatch(
+                r"target=(上行线|中行线|下行线) reset=(True|False)", event
+            ):
+                if before is None or target or after or loaded:
+                    raise ValueError("ambiguous lane target")
+                target = selected[1]
+                reset = selected[2] == "True"
+            elif event.startswith("cleared="):
+                if not reset or cleared or loaded or after or before[target] is None:
+                    raise ValueError("unexpected reset")
+                cleared = parse_result(event.removeprefix("cleared="))
+                pending(cleared)
+                if cleared != {**before, target: None}:
+                    raise ValueError("reset affected unexpected lane")
             elif finish := re.fullmatch(r"after=(\{.*?\})(?: charges=.*)?", event):
                 if before is None or after is not None:
                     raise ValueError("ambiguous terminal settlement")
                 after = parse_result(finish[1])
                 pending(after)
             elif lane := re.match(r"loaded=(上行线|中行线|下行线)(?: |$)", event):
+                if target and (after or (before[target] is not None and not cleared)):
+                    raise ValueError("lane load without verified baseline")
                 loaded.append(lane[1])
             elif event.startswith("supply button="):
                 requested = True
@@ -97,7 +131,26 @@ def read_run(directory, audit):
     if data["state"] == "succeeded" and (after is None or "times" not in result):
         raise ValueError("incomplete terminal settlement")
     changed = [lane for lane in LANES if after and before[lane] != after[lane]]
-    eligible = pending(before)
+    lane_sec = None
+    outcome = None
+    if target or result.get("mode") == "lane":
+        if not target or loaded not in ([], [target]) or any(k != target for k in changed):
+            raise ValueError("unexpected lane activity")
+        if data["state"] == "succeeded":
+            if result.get("mode") != "lane" or result.get("lane") != target:
+                raise ValueError("lane receipt mismatch")
+            if type(result.get("sound_actions", 0)) is not int:
+                raise ValueError("invalid sound action count")
+            outcome = result.get("status")
+            if outcome == "preserved":
+                if reset or before[target] is None or changed or loaded or combat:
+                    raise ValueError("invalid preserved record")
+            elif (outcome == "measured" and loaded and combat and after[target] is not None
+                  and (before[target] is None or cleared)):
+                lane_sec = after[target]
+            else:
+                raise ValueError("incomplete lane evidence")
+    eligible = pending(cleared or before)
     if any(lane not in eligible for lane in changed + loaded):
         raise ValueError("already qualified lane changed or entered")
     if loaded and not set(changed).issubset(loaded):
@@ -107,6 +160,10 @@ def read_run(directory, audit):
         drop = balances[0] - balances[-1]
     return {
         "run_id": directory.name, "state": data["state"], "plugin_version": version,
+        "lane": target, "lane_sec": lane_sec, "outcome": outcome, "cleared": cleared,
+        "sound_actions": result.get("sound_actions") if lane_sec is not None else None,
+        "sources": rotation_evidence(result) if lane_sec is not None else [],
+        "qualified": lane_sec < 150 if lane_sec is not None else None,
         "before": before, "after": after, "changed": changed if after else None, "loaded": loaded,
         "remaining_sec": {
             lane: 300 - value if value is not None else None for lane, value in after.items()
@@ -124,8 +181,11 @@ def review(args, audit):
             or [row.get("run_id") for row in audit["runs"]] != args.ids):
         raise ValueError("expected matching local MCP audit")
     rows = [read_run(args.project / "logs/mcp" / row["run_id"], row) for row in audit["runs"]]
-    inspect = [row["run_id"] for row in rows
-               if row["state"] != "succeeded" or row["pending"] or row["verify_supply"]]
+    inspect = [
+        row["run_id"] for row in rows
+        if row["state"] != "succeeded" or row["verify_supply"]
+        or (row["lane_sec"] is None if row["lane"] else row["pending"])
+    ]
     return {
         "scope": "local", "submitted": False, "runs": rows, "inspect_ids": inspect,
         "same_source": audit.get("same_source"),

@@ -1,6 +1,7 @@
 """One JSON document per invocation. Only start may launch MCP. Never retries submissions."""
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import math
@@ -135,8 +136,41 @@ def start(args):
     return result, 0
 
 
+LANE_NAMES = dict(upper="上行线", middle="中行线", lower="下行线")
+
+
+class SingleLane(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            parser.error(f"choose only one {option_string}")
+        setattr(namespace, self.dest, values)
+
+
+def lane_plan(args):
+    if args.reset_lane is not None and args.reset_lane != args.lane:
+        raise ValueError("reset-lane must match the selected lane")
+    if args.execute and (not args.expected_pid or not args.expected_latest):
+        raise ValueError("lane execution requires expected-pid and expected-latest from preflight")
+    folder = args.project / "ok_import/trackless_realm"
+    source = (folder / "trackless_realm.py").read_bytes()
+    version = json.loads((folder / "manifest.json").read_bytes())["version"]
+    if (not re.fullmatch(r"\d+\.\d+\.\d+", version)
+            or b"def _challenge_terminal_line(" not in source):
+        raise ValueError("three-lane plugin required")
+    return {
+        "mode": "lane", "station": 12, "lane": args.lane,
+        "reset_lane": args.reset_lane, "plugin_version": version,
+        "plugin_sha256": hashlib.sha256(source).hexdigest(),
+    }
+
+
 def preflight(args):
-    validate_plan(args)
+    if getattr(args, "command", None) == "lane":
+        details = lane_plan(args)
+    else:
+        validate_plan(args)
+        details = dict(mode=args.mode, station=args.station, upper_team=args.upper,
+                       lower_team=args.lower)
     ready = mcp(args, "preflight", "--check-mcp", "--target-exe", "HTGame.exe")
     if ready.get("ready_for_baseline") is not True or ready.get("mcp_reachable") is not True:
         raise ValueError("MCP preflight failed")
@@ -149,10 +183,7 @@ def preflight(args):
         "pid": pid,
         "latest_id": latest_id(ready.get("runs", {})),
         "input_permissions": ready.get("input_permissions"),
-        "mode": args.mode,
-        "station": args.station,
-        "upper_team": args.upper,
-        "lower_team": args.lower,
+        **details,
     }
 
 
@@ -164,13 +195,22 @@ def submit(args):
     if not args.execute:
         capture = warmup(args, plan["pid"])
         return {**plan, "state": "ready", "submitted": False, "capture": capture}
-    name = "run_upper_benchmark.py" if args.mode == "upper" else "run_full_station_benchmark.py"
+    if plan["mode"] == "lane":
+        if args.expected_latest != plan["latest_id"]:
+            raise ValueError("MCP record changed during lane preflight")
+        name = "run_terminal_lane.py"
+        key = "LANE_PLAN"
+        expected = (LANE_NAMES[args.lane], args.reset_lane is not None,
+                    plan["plugin_version"], plan["plugin_sha256"])
+    else:
+        name = "run_upper_benchmark.py" if args.mode == "upper" else "run_full_station_benchmark.py"
+        key = "EXPECTED_PRESETS"
+        expected = (args.station, args.upper, args.lower)
     source = Path(__file__).with_name(name).read_text("utf8")
-    marker = "EXPECTED_PRESETS = None"
+    marker = f"{key} = None"
     if source.count(marker) != 1:
-        raise ValueError("entry has no unique preset guard")
-    expected = (args.station, args.upper, args.lower)
-    source = source.replace(marker, f"EXPECTED_PRESETS = {expected!r}")
+        raise ValueError("entry has no unique plan guard")
+    source = source.replace(marker, f"{key} = {expected!r}")
     compile(source, name, "exec")
     # The host reads the entire file synchronously before returning the run ID.
     with tempfile.TemporaryDirectory() as tmp:
@@ -183,7 +223,8 @@ def submit(args):
             "--expected-pid", str(plan["pid"]), "--expected-latest", plan["latest_id"],
         )
         rid = run_id(response.get("run_id"))
-    return {**plan, "submitted": True, "run_id": rid, "next": f"resume {rid}"}
+    option = f" --lane {args.lane}" if plan["mode"] == "lane" else ""
+    return {**plan, "submitted": True, "run_id": rid, "next": f"resume {rid}{option}"}
 
 
 def reasons(data):
@@ -331,10 +372,23 @@ def resume(args):
     if result.get("run_id") != rid:
         raise ValueError("wait returned mismatched ID")
     if result.get("timed_out") or result.get("stalled"):
-        return {"run_id": rid, "state": "unconfirmed", "next": f"resume {rid}"}, 3
+        option = f" --lane {args.lane}" if getattr(args, "lane", None) else ""
+        return {"run_id": rid, "state": "unconfirmed", "next": f"resume {rid}{option}"}, 3
     if result.get("status") not in ("succeeded", "failed", "cancelled"):
         raise ValueError("unconfirmed wait state")
     pid = idle(args, "--run-id", rid)
+    if getattr(args, "lane", None):
+        from terminal import read_run
+
+        audit = mcp(args, "audit", rid)
+        if (audit.get("scope") != "local" or audit.get("submitted") is not False
+                or len(audit["runs"]) != 1 or audit["runs"][0].get("state") != result["status"]):
+            raise ValueError("lane audit does not match wait receipt")
+        row = read_run(args.project / "logs/mcp" / rid, audit["runs"][0])
+        if row["lane"] != LANE_NAMES[args.lane]:
+            raise ValueError("wrong lane receipt")
+        accepted = row["lane_sec"] is not None
+        return {**row, "idle": True, "pid": pid, "accepted": accepted}, 0 if accepted else 4
     if result.get("status") != "succeeded":
         return {
             "run_id": rid,
@@ -405,10 +459,18 @@ def main(argv=None):
         command.add_argument("--station", type=int, choices=range(1, 13), required=True)
         command.add_argument("--upper", type=int, choices=range(1, 7), required=True)
         command.add_argument("--lower", type=int, choices=range(1, 7))
-    plan.add_argument("--execute", action="store_true")
-    plan.add_argument("--expected-latest", help="last record from preflight or .")
-    plan.add_argument("--expected-pid", type=int, help="reject a changed MCP instance")
+    lane = commands.add_parser(
+        "lane", allow_abbrev=False, help="one terminal lane, preflight only unless --execute"
+    )
+    lane.add_argument("--lane", action=SingleLane, required=True, choices=LANE_NAMES)
+    lane.add_argument("--reset-lane", action=SingleLane, choices=LANE_NAMES,
+                      help="reset only this lane with explicit authorization")
+    for command in (plan, lane):
+        command.add_argument("--execute", action="store_true")
+        command.add_argument("--expected-latest", help="last record from preflight or .")
+        command.add_argument("--expected-pid", type=int, help="reject a changed MCP instance")
     wait = commands.add_parser("resume")
+    wait.add_argument("--lane", action=SingleLane, choices=LANE_NAMES)
     wait.add_argument("run_id")
     wait.add_argument("--timeout", type=int, default=1200)
     report = commands.add_parser("review")
@@ -472,7 +534,7 @@ def main(argv=None):
             data, code = warmup(args), 0
         elif args.command == "start":
             data, code = start(args)
-        elif args.command == "submit":
+        elif args.command in ("submit", "lane"):
             data, code = submit(args), 0
         elif args.command == "resume":
             if args.timeout < 1:
@@ -492,7 +554,7 @@ def main(argv=None):
             data.update(submitted=False, next="guide")
         if args.command == "resume":
             data["run_id"] = args.run_id
-        if args.command == "submit" and args.execute:
+        if args.command in ("submit", "lane") and args.execute:
             data["next"] = "inspect MCP records; never resubmit on unknown status"
         code = 2
     print(json.dumps(data, ensure_ascii=False, indent=2))

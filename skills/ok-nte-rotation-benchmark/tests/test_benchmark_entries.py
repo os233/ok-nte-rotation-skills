@@ -20,6 +20,7 @@ class Host:
 
 def load(path):
     modules = {name: Mock() for name in (
+        "src.char.custom.CustomCharManager",
         "src.events", "src.sound_trigger.SoundCombatContext", "src.tasks.NTEOneTimeTask",
         "ok_import.trackless_realm.trackless_realm")}
     realm = modules["ok_import.trackless_realm.trackless_realm"]

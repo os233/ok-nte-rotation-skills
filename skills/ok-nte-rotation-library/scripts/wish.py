@@ -29,7 +29,16 @@ def plan(goal):
     three_lanes = any(word in text for word in ("终点站", "中行", "三路", "3队站")) or (
         "轨外" in text and "3队" in text and "第3队" not in text
     )
-    terminal = number == 12 or three_lanes
+    sides = [value for key, value in lanes.items() if key in text or key[0] + "路" in text]
+    grouped = bool(re.search(r"[上中下][、/和与及]?[上中下](?:[、/和与及]?[上中下])?[行路]", text))
+    single = bool(re.search("单路|单独|只测|单测", text))
+    terminal = number == 12 or three_lanes or (number is None and single and bool(sides))
+    lane = None
+    if (terminal and len(sides) == 1 and number in (None, 12)
+            and "全站" not in text and not grouped):
+        lane = sides[0]
+    if lane:
+        number = 12
     roster = re.sub(pattern, " ", text)
     if terminal:
         roster = re.sub(r"(?<![第\d])3队(?!伍)", " ", roster)
@@ -57,6 +66,8 @@ def plan(goal):
         r"(?:别|不|不要|禁止)(?:实机)?(?:派|交给|让|用)codebuddy", text, re.I
     )
     scope = re.sub(r"(?:不要|别|不)(?:改宿主|推送|改轴|改代码|改配置)", "", text)
+    if lane:
+        scope = re.sub("(?:不要|别|不)重置", "", scope)
     if re.search("实跑|验轴|测轴|实机验证|跑1局|跑1遍", text):
         scope = scope.replace("暂停改轴", "")
     review_only = bool(re.search("仅复盘|只复盘|只分析|仅分析|仅查看|只看", text)) or (
@@ -152,7 +163,8 @@ def plan(goal):
         (delegated_live or re.search(
             "测轴|验轴|复跑"
             if profile
-            else "实机验证|实机跑|实机测试|实跑|测轴|验轴|复跑|跑1局|跑1遍|实机验收",
+            else "实机验证|实机跑|实机测试|实跑|测轴|验轴|只测|单测|单独测|复跑"
+            "|跑1局|跑1遍|实机验收",
             text,
         ))
         and not conflict
@@ -160,9 +172,12 @@ def plan(goal):
         and not resume
         and live_check
         and not missing
-        and len(matches) == 1
+        and (len(matches) == 1 or (lane is not None and not ids and not matches))
         and not (number is not None and not 1 <= number <= 12)
     )
+    if live_requested and lane and not maintenance:
+        routes.append(f"ok-nte-rotation-benchmark/scripts/workflow.py lane --lane {lane}")
+        steps.append("仅核对目标行现有四槽和绑定, 不自动套队。已有成绩默认保留, 重置需单独明确授权")
     if live_requested and not terminal:
         routes.extend(
             [
@@ -189,8 +204,10 @@ def plan(goal):
             "write_rotation": writing,
             "baseline_version": (baseline[1] or baseline[2]) if baseline else None,
             "station": number,
-            "mode": "terminal" if terminal and (three_lanes or "上行" not in text or "全站" in text)
+            "mode": "lane" if lane and live_requested
+            else "terminal" if terminal and (three_lanes or "上行" not in text or "全站" in text)
             else "full" if "全站" in text else "upper" if "上行" in text else None,
+            "lane": lane,
             "presets": presets,
             "delegate": "CodeBuddy" if delegate else None,
             "execution": (

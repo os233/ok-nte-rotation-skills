@@ -1,5 +1,30 @@
 # 测轴和验轴操作
 
+## 单路测轴
+
+用 `lane` 单独测限时第 12 站的上行（upper）、中行（middle）或下行（lower）。指定一路无需先通关其他路线。每次只跑一局，完成后留在准备页。采用游戏已保存的四人和当前角色实现，不套用预设，不自动换装、不按 X、不花羽毛、不领赏。记录现有被动增益，比较时保持相同条件。
+
+1. 核对用户授权、当前游戏槽序、固定队或角色中心绑定、目标插件和窗口。需要带三路接口的插件，按 1.0.13 适配。升级插件后确认 MCP 实际加载版本。不要用满星成绩做未授权的试跑。重置会清除本路旧成绩，后续失败不会自动恢复。
+2. `$flow` 指本技能 scripts/workflow.py，`$cli` 指编排技能 scripts/mcp_cli.py。从简中路线图或终点站准备页开始。按编排技能核实或启动独占 MCP。入口把计划写入临时任务，不依赖旧双半场环境变量。例子只预检中行。
+
+```powershell
+$online = @($flow, '--project', '.', '--cli', $cli)
+$one = @('lane', '--lane', 'middle')
+$check = .\.venv\Scripts\python.exe @online @one | ConvertFrom-Json
+```
+
+3. 已有任何成绩（含超时）默认保留。仅在获准清除中行旧成绩并重测时，先把 `$one` 换成 `@('lane','--lane','middle','--reset-lane','middle')` 再预检。禁止从“测轴”自动推断重置授权。预检只查进程、权限、插件和截图，实战入口才会核对目标、队伍和成绩。确认 PID、最新 ID、目标行及重置选项与原计划相符。只向唯一提交人交付核准的参数。
+
+```powershell
+if ($LASTEXITCODE -ne 0 -or $check.state -ne 'ready') { throw 'preflight failed' }
+$job = .\.venv\Scripts\python.exe @online @one --execute --expected-pid $check.pid --expected-latest $check.latest_id | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$job.run_id) { throw 'recover original receipt' }
+.\.venv\Scripts\python.exe @online resume $job.run_id --lane $job.lane
+```
+
+4. 重置时必须两次读到同一目标行确认框和左右按钮。只有该行清空且另外两路成绩不变才开战。丢失回执先 recover，不重投。已清空后中断须复核游戏状态，不重复重置。多局测同一路时每次都核对授权次数、最新记录与剩余额度。
+5. `accepted` 表示本局取得目标行的有效测量，`qualified` 表示通关用时小于 150 秒。其他行未通关不影响本局验收。用 `lane_sec` 比较游戏用时，另列 `combat_calls_sec`、`wall_sec`、声音动作与实际角色来源。`preserved` 不计入样本。续查退出码 3 只继续等待，4 表示没有取得有效样本。用 `terminal` 可离线复盘多个 ID。其他行发生变化、载入错误行、没有清空证据却重复使用旧成绩均中止验收。
+
 ## 三路终点站
 
 以下命令只读本机文件。`$flow` 是本技能的 scripts/workflow.py，`$cli` 是编排技能的 scripts/mcp_cli.py。先用 recover 核对 ID 归属，按旧到新传入。旧赛季的上下半场样本单独用 history。
