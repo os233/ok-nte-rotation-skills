@@ -61,7 +61,8 @@ $cli = "$HOME/.codex/skills/ok-use-ok-mcp-orchestration/scripts/mcp_cli.py"
 $flow = "$SkillRoot/scripts/workflow.py"
 .\.venv\Scripts\python.exe $cli --project . guide
 .\.venv\Scripts\python.exe $flow --project . --cli $cli start --mode upper --station 11 --upper 6 --wait-ready 60
-.\.venv\Scripts\python.exe $cli --project . preflight --check-mcp
+.\.venv\Scripts\python.exe $cli --project . preflight --check-mcp --target-exe HTGame.exe
+if ($LASTEXITCODE -ne 0) { throw 'Input preflight failed' }
 .\.venv\Scripts\python.exe $cli --project . assert-idle --check-mcp
 ```
 

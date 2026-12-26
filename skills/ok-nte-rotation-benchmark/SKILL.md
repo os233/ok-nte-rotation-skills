@@ -101,10 +101,11 @@ Q 技能演出可能暂停 HUD 倒计时，战斗墙钟仍在计时。低 DPS �
 
 新版编排工具可先执行 `& $ProjectPython $McpCli --project $ProjectRoot guide --wait-ready 30`，已知 ID 追加 `--run-id $run`。只等待服务就绪，不自动提交。忙碌或未知时保持只读。委派时仅一人有权提交，其他人只读复核状态和业务证据。
 
-在客户端终端分别运行以下命令。确认项目一致、在线、空闲，且没有其他 GUI 任务或常驻自动战斗抢输入。任一失败就停。
+在客户端终端分别运行以下命令。确认 `input_permissions.ready=true`、`target_pid` 与游戏窗口一致、服务空闲且没有其他任务抢输入。服务或游戏重启后重新检查。任一检查失败就停，不用试按键验证权限。
 
 ```powershell
-& $ProjectPython $McpCli --project $ProjectRoot preflight --check-mcp
+& $ProjectPython $McpCli --project $ProjectRoot preflight --check-mcp --target-exe HTGame.exe
+if ($LASTEXITCODE -ne 0) { throw 'Input preflight failed' }
 & $ProjectPython $McpCli --project $ProjectRoot assert-idle --check-mcp
 ```
 

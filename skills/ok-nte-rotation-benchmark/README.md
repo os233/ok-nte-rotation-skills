@@ -12,7 +12,7 @@
 
 - `start` 只启动新服务、不提交任务；已有在线服务不会被改写，返回 `started=false`、`settings_applied=false`，需核对原设置。
 - `start` 和不带 `--execute` 的 `submit` 调用 `warmup`：核对 `capture_ready=true`、`cached=false`、`submitted=false`，`start` 与 `submit` 还核对返回 PID 与本次检查的实例一致；不提交任务、不改队、不进战斗。服务已在线时可独立执行 `workflow.py --project . --cli <mcp_cli.py> warmup`，同样需要 `--cli`。
-- `submit` 预检调用 MCP `preflight --check-mcp` 与 `assert-idle --check-mcp`，并读取本地配置确认单半场 `AutoCombatTask` 已关闭或全站固定队伍已关闭；无法看到服务进程内全部设置。`--execute` 会再次确认空闲与 PID 未变，并需编排 CLI 支持 `--expected-pid`、`--expected-latest`。若返回 `capture_failed` 或 `invalid_or_cached_frame`，先查窗口与 `guide`，不提交、不重投。
+- `submit` 预检调用 MCP `preflight --check-mcp --target-exe HTGame.exe` 与 `assert-idle --check-mcp`。只有 `input_permissions.ready=true` 才能继续。它还会读取本地配置确认单半场 `AutoCombatTask` 已关闭或全站固定队伍已关闭，无法看到服务进程内全部设置。`--execute` 会再次确认空闲与 PID 未变，并需编排 CLI 支持 `--expected-pid`、`--expected-latest`。若权限、进程或截图检查失败，先查窗口与 `guide`，不提交、不重投。
 - `review` 与 `history` 离线读取日志，不需要 `--cli`；超时或停滞时任务可能仍在运行，只能用 `resume` 续查同一 ID。
 
 ## 测轴入口
