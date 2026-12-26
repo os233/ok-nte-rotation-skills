@@ -319,6 +319,7 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
         "station": result.get("station"),
         "upper_team": result.get("upper_team"),
         "lower_team": result.get("lower_team"),
+        "lower_avatar_slots": result.get("lower_avatar_slots"),
         "poll_interval": result.get("poll_interval"),
         "combat_timeout": result.get("combat_timeout"),
         "exited_to_platform": result.get("exited_to_platform"),
@@ -411,6 +412,45 @@ def _delta(base, cand, *, precision=2):
         return None
     diff = cand - base
     return round(diff, precision) if isinstance(diff, float) else diff
+
+
+def source_id(run):
+    """Identify ordered source snapshots, including both teams for a full station."""
+    parts = ([run] if run["mode"] == "upper" else
+             [run["halves"][side] for side in ("upper", "lower")])
+    classes = [name for part in parts for name, _ in part["loaded_chars"]]
+    sources = run["sources"]
+    if not isinstance(sources, list) or len(sources) != len(classes):
+        return None
+    identity = []
+    for name, item in zip(classes, sources):
+        if not isinstance(item, dict) or item.get("class") != name or item.get("metadata_error"):
+            return None
+        digest, version = item.get("sha256"), item.get("version")
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-fA-F]{64}", digest):
+            return None
+        if version is not None and (not isinstance(version, str) or len(version) > 48):
+            return None
+        identity.append((name, digest.lower(), version))
+    return hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
+
+
+def group_sources(rows, *, legacy):
+    """Keep legacy reports readable. Never attribute incomplete rows to known code."""
+    groups = defaultdict(list)
+    for row in rows:
+        key = row["source_id"]
+        if key is None and not legacy:
+            key = ("unknown", row["run_id"])
+        groups[key].append(row)
+    for members in groups.values():
+        first = members[0]
+        versions = []
+        if first["source_id"]:
+            versions = list(dict.fromkeys(item["version"] for item in first["sources"]
+                                          if item.get("version")))
+        yield {"source_id": first["source_id"], "versions": versions,
+               "run_ids": [row["run_id"] for row in members]}, members
 
 
 def compare(baseline, candidate):

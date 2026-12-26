@@ -6,7 +6,13 @@ import math
 import re
 from statistics import median
 
-from summarize_benchmark import compare, read_result, summarize
+from summarize_benchmark import (
+    compare,
+    group_sources,
+    read_result,
+    source_id,
+    summarize,
+)
 
 STAMP = re.compile(r"^([01]\d|2[0-3]):([0-5]\d):([0-5]\d)\.(\d{3})\s")
 BRANCHES = {
@@ -180,6 +186,7 @@ def metrics(data, path):
 
     row = timeline(path, upper_only=data["mode"] == "upper")
     row["sources"] = data["sources"]
+    row["source_id"] = source_id(data)
     halves = data.get("halves", {"upper": data})
     for side, half in halves.items():
         row[side + "_entry_s"] = half.get("entry_sec")
@@ -314,17 +321,22 @@ def history(args, validate_id, reasons):
         }
         row["notes"] = diagnose(row, row["delta"])
         rows.append(row)
-    trends = {}
-    for key in FIELDS:
-        values = [r[key] for r in rows if r[key] is not None]
-        if values:
-            trends[key] = {"n": len(values), "median": round(median(values), 3),
-                           "min": min(values), "max": max(values)}
+    groups = []
+    for group, members in group_sources(rows, legacy=all(r["sources"] is None for r in rows)):
+        stats = {}
+        for key in FIELDS:
+            values = [r[key] for r in members if r[key] is not None]
+            if values:
+                stats[key] = {"n": len(values), "median": round(median(values), 3),
+                              "min": min(values), "max": max(values)}
+        groups.append({**group, "stats": stats})
     scope = {k: reference[k] for k in ("station", "upper_team", "lower_team")} if reference else {}
     result = {
         "mode": reference["mode"] if reference else None,
         "submitted": False, "scope": scope, "versions_verified": False,
-        "runs": rows, "excluded": excluded, "stats": trends,
+        "runs": rows, "excluded": excluded, "source_groups": groups,
+        "stats": groups[0]["stats"] if len(groups) == 1 else {},
+        "unverified_source_ids": [r["run_id"] for r in rows if not r["source_id"]],
         "inspect_ids": [r["run_id"] for r in rows if r["inspect"] or r["hud_diagnostics"]],
         "unobserved": sorted((set(BRANCHES.values()) | {"stalled", "turn_callback"}) - {x for r in rows for x in r["observed"]}),
         "requested": args.latest or len(ids),
@@ -342,10 +354,11 @@ def export(directory, result):
     rows = result["runs"]
     with (directory / "history.csv").open("x", encoding="utf-8-sig", newline="") as stream:
         writer = csv.writer(stream)
-        writer.writerow(["运行ID", "对照ID", *FIELDS.values(),
+        writer.writerow(["运行ID", "对照ID", "源码组", *FIELDS.values(),
                          *("差值-" + label for label in FIELDS.values()), "命中分支", "排查建议"])
         for row in rows:
-            writer.writerow([row["run_id"], row["baseline"], *(row[k] for k in FIELDS),
+            writer.writerow([row["run_id"], row["baseline"], row["source_id"],
+                             *(row[k] for k in FIELDS),
                              *(row["delta"].get(k) for k in FIELDS),
                              " ".join(row["observed"]), " / ".join(row["notes"])])
     labels = {
@@ -368,15 +381,22 @@ def export(directory, result):
         "差值为本次减对照。复核与交接时间有重叠, 不与战斗时间重复相加。", "",
         f"本次 {last_id}, 对照 {base_id}。",
         "",
-        "|指标|本次|对照|差值|历史中位数|样本数|", "|---|---:|---:|---:|---:|---:|",
+        "|指标|本次|对照|差值|本组中位数|样本数|", "|---|---:|---:|---:|---:|---:|",
     ]
     last = rows[-1]
+    last_group = next(g for g in result["source_groups"] if last_id in g["run_ids"])
     base = next((r for r in rows if r["run_id"] == last["baseline"]), {})
     for key, label in FIELDS.items():
-        stats = result["stats"].get(key, {})
+        stats = last_group["stats"].get(key, {})
         cells = (label, last[key], base.get(key), last["delta"].get(key),
                  stats.get("median"), stats.get("n", 0))
         lines.append("|" + "|".join("" if v is None else str(v) for v in cells) + "|")
+    lines.extend(["", "## 按源码分组", ""])
+    for group in result["source_groups"]:
+        label = group["source_id"][:12] if group["source_id"] else "源码未核实"
+        hud = group["stats"]["hud_s"]
+        lines.append(f"- {label} · {', '.join(group['run_ids'])} · HUD 中位数 {hud['median']} 秒"
+                     f"（{hud['min']}–{hud['max']} 秒）")
     lines.extend(["", "## 各轮证据"])
     for row in rows:
         lines.append(f"- {row['run_id']} 对照 {row['baseline'] or '无'}。"

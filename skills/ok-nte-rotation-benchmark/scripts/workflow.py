@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 from statistics import mean, median
 
-from summarize_benchmark import compare, seconds, summarize
+from summarize_benchmark import compare, group_sources, seconds, source_id, summarize
 
 DEFAULT_ROLLBACK_SECONDS = 5
 
@@ -362,6 +362,21 @@ def reasons(data):
     return issues
 
 
+def _group_recommendation(group, baseline, inspect_ids, legacy):
+    if group["rollback_ids"]:
+        return "rollback"
+    unverified = not group["source_id"] or not baseline["source_id"]
+    if (baseline["run_id"] in inspect_ids or inspect_ids.intersection(group["run_ids"])
+            or (not legacy and unverified)):
+        return "inspect"
+    if group["source_id"] and group["source_id"] == baseline["source_id"]:
+        return "same_source"
+    difference = group["median_delta_seconds"]
+    if group["hud"]["count"] < 2 or abs(difference) <= baseline["poll_interval"]:
+        return "repeat"
+    return "candidate" if difference < 0 else "keep_baseline"
+
+
 def review(root, ids, baseline=None, threshold=DEFAULT_ROLLBACK_SECONDS, *, diagnostic=False):
     if len(set(ids + ([baseline] if baseline else []))) != len(ids) + bool(baseline):
         raise ValueError("duplicate run ID")
@@ -384,6 +399,7 @@ def review(root, ids, baseline=None, threshold=DEFAULT_ROLLBACK_SECONDS, *, diag
             failures[rid] = sorted(set(problems))
         runs.append(data)
     report = {"accepted": not failures, "reasons": failures, "runs": runs}
+    report["formation_review_ids"] = [r["run_id"] for r in runs if r["mode"] == "upper"]
     report["diagnostic_ids"] = [r["run_id"] for r in runs if r["diagnostic"]]
     report["inspect_ids"] = [
         run["run_id"]
@@ -397,18 +413,13 @@ def review(root, ids, baseline=None, threshold=DEFAULT_ROLLBACK_SECONDS, *, diag
     ]
     if failures:
         return report
+    for run in runs:
+        run["source_id"] = source_id(run)
+    report["unverified_source_ids"] = [r["run_id"] for r in runs if not r["source_id"]]
     samples = [r for r in runs if r["run_id"] != baseline and not r["diagnostic"]]
     if not samples:
         report["recommendation"] = "diagnostic_only"
         return report
-    times = [run["hud_seconds"] for run in samples]
-    report["hud"] = {
-        "count": len(times),
-        "minimum": min(times),
-        "maximum": max(times),
-        "mean": round(mean(times), 2),
-        "median": median(times),
-    }
     if baseline:
         deltas = [compare(runs[0], run)["delta"] for run in samples]
         report["delta"] = deltas
@@ -417,15 +428,28 @@ def review(root, ids, baseline=None, threshold=DEFAULT_ROLLBACK_SECONDS, *, diag
             if delta["hud_seconds"] >= threshold
         ]
         report["threshold_seconds"] = threshold
-        difference = median(times) - runs[0]["hud_seconds"]
-        if report["rollback_ids"]:
-            report["recommendation"] = "rollback"
-        elif set(report["inspect_ids"]) - set(report["diagnostic_ids"]):
-            report["recommendation"] = "inspect"
-        elif len(times) < 2 or abs(difference) <= runs[0]["poll_interval"]:
-            report["recommendation"] = "repeat"
-        else:
-            report["recommendation"] = "candidate" if difference < 0 else "keep_baseline"
+        rollback_ids = set(report["rollback_ids"])
+    groups = []
+    inspect_ids = set(report["inspect_ids"])
+    legacy = all(run["sources"] is None for run in runs if not run["diagnostic"])
+    for group, members in group_sources(samples, legacy=legacy):
+        times = [run["hud_seconds"] for run in members]
+        group["hud"] = {
+            "count": len(times), "minimum": min(times), "maximum": max(times),
+            "mean": round(mean(times), 2), "median": median(times),
+        }
+        if baseline:
+            group["rollback_ids"] = [rid for rid in group["run_ids"] if rid in rollback_ids]
+            group["median_delta_seconds"] = group["hud"]["median"] - runs[0]["hud_seconds"]
+            group["recommendation"] = _group_recommendation(group, runs[0], inspect_ids, legacy)
+        groups.append(group)
+    report["source_groups"] = groups
+    if len(groups) == 1:
+        report["hud"] = groups[0]["hud"]
+        if baseline:
+            report["recommendation"] = groups[0]["recommendation"]
+    elif baseline:
+        report["recommendation"] = "per_source"
     return report
 
 
@@ -601,6 +625,8 @@ def main(argv=None):
     wait.add_argument("run_id")
     wait.add_argument("--timeout", type=int, default=1200)
     report = commands.add_parser("review")
+    report.add_argument("--with-focus", action="store_true",
+                        help="include per-run local focus evidence using --cli")
     report.add_argument("ids", nargs="+")
     report.add_argument("--baseline")
     report.add_argument("--diagnostic", action="store_true", help="evidence only, no speed vote")
@@ -629,7 +655,8 @@ def main(argv=None):
         check = dependency_report(args)
         print(json.dumps(check, indent=2))
         return 2 if check["missing"] else 0
-    if args.command not in ("review", "history", "terminal-plan") and not args.cli:
+    if (args.command not in ("review", "history", "terminal-plan")
+            or getattr(args, "with_focus", False)) and not args.cli:
         parser.error("supply --cli for this command")
     try:
         if args.cli:
@@ -689,6 +716,12 @@ def main(argv=None):
                 args.project, args.ids, args.baseline, args.rollback_seconds,
                 diagnostic=args.diagnostic,
             )
+            if args.with_focus:
+                data["focus_ids"] = {}
+                for row in data["runs"]:
+                    row["focus"] = focus_report(args, row["run_id"])
+                    evidence = row["focus"].get("foreground_evidence", "unknown")
+                    data["focus_ids"].setdefault(evidence, []).append(row["run_id"])
             code = 0 if data["accepted"] else 4
     except (OSError, ValueError, KeyError, TypeError) as exc:
         data = {"error": str(exc) if type(exc) is ValueError else type(exc).__name__}

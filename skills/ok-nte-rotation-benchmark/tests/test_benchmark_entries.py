@@ -335,9 +335,31 @@ class Entries(unittest.TestCase):
                     visible = Mock(side_effect=frames)
                     if any(frames):
                         self.assertTrue(task.ensure_preset_formation())
+                        self.assertEqual(task._lower_avatar_slots, [3])
                     else:
                         with self.assertRaisesRegex(RuntimeError, "--lower"):
                             task.ensure_preset_formation()
+
+    def test_partial_lower_evidence_is_returned_without_selecting_another_preset(self):
+        task = self.upper_task()
+        task.next_frame = Mock()
+        task._avatar_crop = lambda x, y, radius: x != 1243
+        task.run_station.side_effect = lambda *args, **kwargs: (
+            task.ensure_preset_formation(), task.fight_station())
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch.object(Host, "leave_station_if_inside", side_effect=lambda t: t._esc_quit_station()),
+            patch.object(Host, "_esc_quit_station", return_value=True, create=True),
+            patch.object(Host, "ensure_preset_formation", create=True, return_value=True) as select,
+            patch.dict(task.ensure_preset_formation.__globals__, {
+                "FORMATION_AVATAR_X": (967, 1102, 1243, 1378),
+                "FORMATION_AVATAR_Y": {"下行线": 798}, "formation_slot_has_avatar": bool,
+            }),
+        ):
+            result = task.run()
+        self.assertEqual(result["lower_avatar_slots"], [1, 2, 4])
+        self.assertIsNone(result["lower_team"])
+        select.assert_called_once_with(lines=("上行线",))
 
     def test_upper_preserves_failed_formation_check(self):
         """已有的预设核验失败时不能继续进站。"""

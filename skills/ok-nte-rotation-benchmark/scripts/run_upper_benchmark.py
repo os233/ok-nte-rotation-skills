@@ -115,10 +115,11 @@ class Task(TracklessRealmTask):
         y = FORMATION_AVATAR_Y["下行线"] - 8
         for _ in range(2):
             self.next_frame()
-            if any(
-                formation_slot_has_avatar(self._avatar_crop(x, y, FORMATION_SLOT_RADIUS))
-                for x in FORMATION_AVATAR_X
-            ):
+            self._lower_avatar_slots = [
+                slot for slot, x in enumerate(FORMATION_AVATAR_X, 1)
+                if formation_slot_has_avatar(self._avatar_crop(x, y, FORMATION_SLOT_RADIUS))
+            ]
+            if self._lower_avatar_slots:
                 return True
         raise RuntimeError("未识别到下行角色, 请用 --lower 指定与上行不重叠的预设")
 
@@ -300,6 +301,7 @@ class Task(TracklessRealmTask):
         try:
             self.config = {**original, self.CONF_ROUTE: ROUTE_SPECIAL, self.CONF_UPPER_TEAM: team}
             self._lower_team = lower_team
+            self._lower_avatar_slots = None
             if lower_team is not None:
                 self.config[self.CONF_LOWER_TEAM] = lower_team
             NTEOneTimeTask.run(self)
@@ -317,6 +319,7 @@ class Task(TracklessRealmTask):
                 "station": station,
                 "upper_team": team,
                 "lower_team": lower_team,
+                "lower_avatar_slots": self._lower_avatar_slots,
                 "combat_timeout": self._timeout,
                 "poll_interval": self._interval,
                 "loaded_chars": self._loaded,

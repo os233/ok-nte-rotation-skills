@@ -243,16 +243,19 @@ $base = '<基线运行 ID>'
 
 离线汇总只依赖标准库，也可以在任意装有 Python 3.12 的环境执行。
 
-优先用 `workflow.py review` 做严格验收与多轮比较；`review` 离线读取日志，不需要 `--cli`：
+优先用 `workflow.py review` 做严格验收与多轮比较。默认只读本地日志。需要合并焦点证据时，按最后一条示例传入编排脚本。
 
 ```powershell
 & $ProjectPython $flow --project $ProjectRoot review $run
 & $ProjectPython $flow --project $ProjectRoot review $run --baseline $base
 & $ProjectPython $flow --project $ProjectRoot review $run --baseline $base --rollback-seconds 5
 & $ProjectPython $flow --project $ProjectRoot review $run --diagnostic
+& $ProjectPython $flow --project $ProjectRoot --cli $McpCli review $run --baseline $base --with-focus
 ```
 
-`review` 返回 `accepted`、`reasons`、`inspect_ids`、`rollback_ids` 和建议。`accepted` 表示证据通过校验且各局可比，不等于提速或可以发布；默认任一候选慢于基线 5 秒及以上提示 `rollback`，仅供人工复核回退；`--diagnostic` 或带诊断标记的局排除于速度统计和回退投票之外，不能作比较基线。退出码 0 表示证据验收通过（仍需看建议），4 表示运行失败或证据未通过，2 表示参数、文件或状态检查失败。
+`accepted` 表示证据通过校验且各局可比。先看 `reasons`、`inspect_ids` 和 `unverified_source_ids`。多版本按 `source_groups` 分组统计，给出基线时 `per_source` 提醒逐组读建议。默认任一候选慢于基线 5 秒及以上时，该组提示 `rollback`，逐局记录见 `rollback_ids`。诊断局排除于速度统计和回退投票之外，不能作比较基线。退出码 0 表示证据验收通过，4 表示运行失败或证据未通过，2 表示参数、文件或状态检查失败。
+
+最后一条示例额外使用编排脚本读取本地焦点记录。`focus_ids` 区分前台事件、采样和未知，不影响速度判断。单测上行后按 `formation_review_ids` [核对站内编队](skills/ok-nte-rotation-benchmark/references/workflow.md#编队收尾)，即使成功退站也可能有下行空槽。
 
 历次全站对比和 CSV/Markdown 导出见[全站验轴复盘](skills/ok-nte-rotation-benchmark/references/history.md)，例如：
 

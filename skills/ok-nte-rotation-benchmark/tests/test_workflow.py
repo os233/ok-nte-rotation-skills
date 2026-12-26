@@ -707,6 +707,97 @@ class Workflow(unittest.TestCase):
         self.assertIsNone(data["handoff"]["cooldown_samples"])
         self.assertFalse(data["diagnostic"])
 
+    @staticmethod
+    def sources(version, digest="a", chars="ABCD"):
+        return [{"class": name, "version": version, "sha256": digest * 64} for name in chars]
+
+    def test_review_separates_equal_version_different_code_and_repeated_code(self):
+        self.run_data("base", sources=self.sources("1.0.0"))
+        self.run_data("first", sources=self.sources("1.0.1"), hud_last="09:05")
+        self.run_data("repeat", sources=self.sources("1.0.1"), hud_last="09:03")
+        self.run_data("slow", sources=self.sources("1.0.1", "b"), hud_last="08:54")
+        self.run_data("probe", sources=self.sources("1.0.2"))
+        with (self.root / "logs/mcp/probe/run.log").open("a") as stream:
+            stream.write("BENCH_DIAGNOSTIC=True\n")
+        report = wf.review(self.root, ["first", "slow", "repeat", "probe"], "base")
+        self.assertTrue(report["accepted"])
+        self.assertNotIn("hud", report)
+        self.assertEqual(report["rollback_ids"], ["slow"])
+        self.assertEqual(report["recommendation"], "per_source")
+        quick, slow = report["source_groups"]
+        self.assertEqual(quick["run_ids"], ["first", "repeat"])
+        self.assertEqual(quick["hud"]["median"], 55)
+        self.assertEqual(quick["recommendation"], "candidate")
+        self.assertEqual(slow["recommendation"], "rollback")
+        self.assertNotEqual(quick["source_id"], slow["source_id"])
+
+    def test_missing_or_inconsistent_sources_are_never_attached_to_known_group(self):
+        self.run_data("known", sources=self.sources("1.0.0"))
+        for index, value in enumerate([None, [], self.sources("1", "z"),
+                                       self.sources("1", chars="ACBD"), self.sources("1")[:-1]]):
+            self.run_data(f"bad{index}", sources=value)
+        ids = [f"bad{i}" for i in range(5)]
+        report = wf.review(self.root, ["known", *ids])
+        self.assertNotIn("hud", report)
+        self.assertEqual(report["unverified_source_ids"], ids)
+        self.assertEqual(len(report["source_groups"]), 6)
+        self.assertEqual(report["source_groups"][0]["hud"]["count"], 1)
+
+    def test_full_history_and_review_include_lower_sources(self):
+        half = {
+            "hud_first": "09:59", "hud_last": "09:00", "hud_sample_count": 3,
+            "elapsed_sec": 90, "loaded_chars": [[x, "rotation"] for x in "ABCD"],
+            "sound_actions": 1,
+        }
+        for name in ("a", "b"):
+            self.run_data(name, mode="full", status="station_cleared", lower_team=2,
+                          upper=half, lower=dict(half, hud_first="08:56", hud_last="08:00"),
+                          sources=self.sources("upper") + self.sources("lower", name))
+        review = wf.review(self.root, ["a", "b"])
+        self.assertEqual(len(review["source_groups"]), 2)
+        dest = self.root / "report"
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(wf.main(["--project", str(self.root), "history", "a", "b",
+                                      "--output", str(dest)]), 0)
+        history = json.loads(out.getvalue())
+        self.assertFalse(history["stats"])
+        self.assertEqual([g["stats"]["hud_s"]["n"] for g in history["source_groups"]], [1, 1])
+        self.assertEqual([g["source_id"] for g in history["source_groups"]],
+                         [g["source_id"] for g in review["source_groups"]])
+        for group in history["source_groups"]:
+            self.assertIn(group["source_id"], (dest / "history.csv").read_text("utf-8-sig"))
+
+    def test_optional_focus_review_is_local_and_does_not_vote(self):
+        (self.run_data("first", lower_avatar_slots=[1, 2, 4]) / "focus").mkdir()
+        self.run_data("unknown")
+        answer = {"scope": "local", "submitted": False, "rows": [
+            {"run_id": "first", "foreground_evidence": "sample_only"}]}
+        argv = ["--project", str(self.root), "--cli", __file__, "review", "first", "unknown"]
+        with patch.object(wf, "mcp", return_value=answer) as call, redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(wf.main(argv + ["--with-focus"]), 0)
+        call.assert_called_once()
+        self.assertEqual(call.call_args.args[1], "focus-report")
+        data = json.loads(out.getvalue())
+        self.assertEqual(data["focus_ids"], {"sample_only": ["first"], "unknown": ["unknown"]})
+        self.assertEqual(data["formation_review_ids"], ["first", "unknown"])
+        self.assertEqual(data["runs"][0]["lower_avatar_slots"], [1, 2, 4])
+        self.assertIsNone(data["runs"][1]["lower_avatar_slots"])
+        self.assertEqual(data["inspect_ids"], [])
+        self.assertTrue(data["accepted"])
+
+    def test_source_repeat_cannot_be_recommended_as_new_candidate(self):
+        self.run_data("base", sources=self.sources("1"))
+        self.run_data("first", hud_last="09:06", sources=self.sources("1"))
+        self.run_data("second", hud_last="09:08", sources=self.sources("1"))
+        self.assertEqual(wf.review(self.root, ["first", "second"], "base")["recommendation"],
+                         "same_source")
+        self.run_data("first")
+        self.run_data("second")
+        result = wf.review(self.root, ["first", "second"], "base")
+        self.assertNotIn("hud", result)
+        self.assertEqual([g["recommendation"] for g in result["source_groups"]],
+                         ["inspect", "inspect"])
+
     def test_single_json_review(self):
         self.run_data("base", hud_last="08:56")
         self.run_data()
