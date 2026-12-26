@@ -54,13 +54,18 @@ if ($LASTEXITCODE -ne 0 -or !$job.run_id) { throw 'recover original receipt' }
 
 ## 显式启动测轴服务
 
-从宿主根目录执行，先确认目标窗口和授权。仅检查时执行第一条 Python 命令即可。以下站号和上行队号为示例。
+从宿主根目录执行，先确认目标窗口和授权。仅查看服务状态时执行 `guide` 即可。检查启动权限时再执行带 `--check-only` 的命令。以下站号和上行队号为示例。
 
 ```powershell
 $cli = "$HOME/.codex/skills/ok-use-ok-mcp-orchestration/scripts/mcp_cli.py"
 $flow = "$SkillRoot/scripts/workflow.py"
 .\.venv\Scripts\python.exe $cli --project . guide
-.\.venv\Scripts\python.exe $flow --project . --cli $cli start --mode upper --station 11 --upper 6 --wait-ready 60
+.\.venv\Scripts\python.exe $flow --project . --cli $cli start --check-only --mode upper --station 11 --upper 6 --wait-ready 60
+```
+
+仅在离线且获准启动时按检查结果选择执行环境。`start_here` 使用当前环境，`use_authorized_elevated_launcher` 使用已授权、已提升的 ok-use 服务。保留站点、队伍和解释器，去掉 `--check-only` 执行一次。已有实例不另启。启动后核对服务 PID、目标窗口和输入权限。
+
+```powershell
 .\.venv\Scripts\python.exe $cli --project . preflight --check-mcp --target-exe HTGame.exe
 if ($LASTEXITCODE -ne 0) { throw 'Input preflight failed' }
 .\.venv\Scripts\python.exe $cli --project . assert-idle --check-mcp
@@ -68,7 +73,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Input preflight failed' }
 
 全站使用 `--mode full` 并传不同的 `--lower`。启动前会校验本地自动战斗或固定队设置。默认 `--combat-timeout 360 --poll-interval 2`，禁止放弃已有挑战，上行完成后退站。启动成功不代表已经进站。仅申请启动服务时在这里结束。
 
-`started=true` 表示确认了本轮新进程，`settings_applied=true` 表示已传入环境，实际任务仍需核对进程内设置。已在线的服务不会被改写或替换。已有实例、冷启动超时或状态不明时先查 guide，勿重启或提交。老版本 CLI 不支持 start 时更新配套技能，或按主流程手动启动。
+`started=true` 表示确认了本轮新进程，`settings_applied=true` 表示已传入环境，实际任务仍需核对进程内设置。已在线的服务不会被改写或替换。已有实例、冷启动超时或状态不明时先查 guide，勿重启或提交。旧 CLI 不支持启动预检时先更新配套技能。
 
 ## 先区分故障阶段
 

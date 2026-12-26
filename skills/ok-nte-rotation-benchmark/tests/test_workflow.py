@@ -25,6 +25,7 @@ class Workflow(unittest.TestCase):
             upper=6,
             lower=None,
             execute=False,
+            check_only=False,
             run_id="one",
             timeout=10,
         )
@@ -357,12 +358,38 @@ class Workflow(unittest.TestCase):
         self.assertIsNone(row["lower_recoveries"])
         self.assertNotIn("hidden_first", row["observed"])
 
+    def test_start_checks_target_before_warmup(self):
+        self.args.wait_ready = 45
+        self.args.poll_interval = 2
+        self.args.combat_timeout = 360
+        denied = {"submitted": False, "started": False, "error": "launcher_permission_mismatch",
+                  "next": "use_authorized_elevated_launcher"}
+        planned = {"submitted": False, "started": False, "state": "planned", "next": "start_here"}
+        online = {"submitted": False, "idle": True, "pid": 12, "started": False}
+        for check_only, result, code in (
+            (True, planned, 0), (False, denied, 2), (True, denied, 2),
+            (True, {**online, "input_permissions": {"ready": True}}, 0),
+            (False, online, 2), (False, {**online, "input_permissions": {"ready": False}}, 2),
+        ):
+            self.args.check_only = check_only
+            with self.subTest(result=result), patch.object(wf, "mcp", return_value=result) as call:
+                data, rc = wf.start(self.args)
+                self.assertEqual(rc, code)
+                self.assertFalse(data["submitted"])
+                call.assert_called_once()
+                command = call.call_args.args
+                self.assertEqual(command[command.index("--target-exe") + 1], "HTGame.exe")
+                self.assertEqual("--check-only" in command, check_only)
+                if "next" in result:
+                    self.assertEqual(data["next"], result["next"])
+
     def test_service_environment_only_for_start(self):
         self.args.wait_ready = 45
         self.args.poll_interval = 2
         self.args.combat_timeout = 360
         for launched in (True, False):
-            ready = dict(pid=12, started=launched, idle=True, submitted=False, state="idle")
+            ready = {"pid": 12, "started": launched, "idle": True, "submitted": False,
+                     "state": "idle", "input_permissions": {"ready": True}}
             frame = dict(self.ready, pid=12)
             with patch.object(wf, "mcp", side_effect=[ready, frame]) as call:
                 data, rc = wf.start(self.args)
@@ -693,7 +720,8 @@ assert os.environ["OK_NTE_BENCH_UPPER_TEAM"] == "6"
 assert os.environ["OK_NTE_BENCH_LOWER_TEAM"] == ""
 assert os.environ["OK_NTE_BENCH_ALLOW_LEAVE_STATION"] == "0"
 assert os.environ["OK_NTE_BENCH_EXIT_AFTER_UPPER"] == "1"
-print(json.dumps(dict(pid=42, started=True, submitted=False, idle=True, state="idle")))
+print(json.dumps(dict(pid=42, started=True, submitted=False, idle=True, state="idle",
+                      input_permissions={"ready": True})))
 """
         )
         args = ["--project", str(self.root), "--cli", str(cli)]

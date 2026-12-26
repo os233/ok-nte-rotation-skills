@@ -93,10 +93,10 @@ description: 用于三路终点站单独测上行、中行或下行、预设检�
 
 Q 技能演出可能暂停 HUD 倒计时，战斗墙钟仍在计时。低 DPS 或频繁开 Q 的队伍可将单半场 `OK_NTE_BENCH_COMBAT_TIMEOUT` 设为 360–600 秒。CLI 推荐 `--timeout 900`，为启动、准备和转场留足余量。全站推荐 CLI 使用 `--timeout 1200`，为准备和转场留出时间。
 
-确认唯一窗口、实时画面和服务。HTGame.exe 为高完整性时，获授权后用 [ok-use](https://github.com/ok-oldking/ok-use) 的 `launch(elevated=True)` 或在管理员终端启动匹配权限的服务。已有匹配实例时直接预检。需要新服务时在独立终端执行下面的启动命令。
+确认唯一窗口、实时画面和服务。已有匹配实例时直接预检。确需冷启动时先用下方命令只读检查权限，按照[测轴操作](references/workflow.md)保留实际站点、队伍等参数。返回 `start_here` 时在当前环境执行一次去掉 `--check-only` 的命令。返回 `use_authorized_elevated_launcher` 时，确认已有授权且 [ok-use](https://github.com/ok-oldking/ok-use) 已提升，再用它直接运行相同的 workflow 启动入口。不要先启动普通服务或跳过测轴预设。
 
 ```powershell
-& $ProjectPython -m ok mcp --config src.config:config --port 0
+& $ProjectPython "$SkillRoot\scripts\workflow.py" --project $ProjectRoot --cli $McpCli start --check-only --mode upper --station 11 --upper 6
 ```
 
 新版编排工具可先执行 `& $ProjectPython $McpCli --project $ProjectRoot guide --wait-ready 30`，已知 ID 追加 `--run-id $run`。只等待服务就绪，不自动提交。忙碌或未知时保持只读。委派时仅一人有权提交，其他人只读复核状态和业务证据。

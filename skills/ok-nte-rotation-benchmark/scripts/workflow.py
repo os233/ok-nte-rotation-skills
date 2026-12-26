@@ -115,15 +115,23 @@ def start(args):
         "EXIT_AFTER_UPPER": 1,
     }
     result = mcp(
-        args, "start", "--wait-ready", str(args.wait_ready),
+        args, "start", "--target-exe", "HTGame.exe", "--wait-ready", str(args.wait_ready),
+        *(["--check-only"] if args.check_only else []),
         environment={"OK_NTE_BENCH_" + k: str(v) for k, v in settings.items()},
     )
     if result.get("submitted") is not False:
         raise ValueError("unexpected start response")
     if result.get("state") == "busy":
         return result, 3
-    if result.get("idle") is not True or not result.get("pid"):
+    if result.get("error"):
         return result, 2
+    if args.check_only and result.get("state") == "planned":
+        return result, 0
+    if (result.get("idle") is not True or not result.get("pid")
+            or result.get("input_permissions", {}).get("ready") is not True):
+        return {**result, "error": "input_permissions_unconfirmed", "next": "guide"}, 2
+    if args.check_only:
+        return result, 0
     result["settings_applied"] = result["started"]
     try:
         result["capture"] = warmup(args, result["pid"])
@@ -449,6 +457,8 @@ def main(argv=None):
     commands.add_parser("warmup", help="verify fresh idle frame without a task")
     plan = commands.add_parser("submit", help="online preflight only unless --execute")
     launch = commands.add_parser("start", help="start service only, never submit")
+    launch.add_argument("--check-only", action="store_true",
+                        help="check launch permissions without starting MCP or capturing")
     launch.add_argument(
         "--wait-ready", type=int, choices=range(1, 121), default=45, metavar="SECONDS"
     )
