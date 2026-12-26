@@ -5,7 +5,7 @@ import json
 import re
 
 from station_history import STAMP
-from summarize_benchmark import parse_result
+from summarize_benchmark import read_result
 
 FIELDS = {
     "wall_s": "全程秒",
@@ -40,7 +40,7 @@ def events(path):
 
 def read_run(directory):
     status = json.loads((directory / "status.json").read_text(encoding="utf-8-sig"))
-    result = parse_result(status.get("result"))
+    result = read_result(directory, status)
     if (
         status.get("run_id") != directory.name
         or status.get("state") != "succeeded"

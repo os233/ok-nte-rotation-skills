@@ -2,6 +2,7 @@
 
 import argparse
 import ast
+import hashlib
 import json
 import re
 from collections import Counter, defaultdict
@@ -29,6 +30,23 @@ def parse_result(value):
             except (SyntaxError, ValueError):
                 return {}
     return value if isinstance(value, dict) else {}
+
+
+def read_result(directory, status):
+    result = parse_result(status.get("result"))
+    if "benchmark_sha256" not in result:
+        return result
+    if status.get("run_id") != directory.name or result.get("run_id") != directory.name:
+        raise ValueError("benchmark receipt ID mismatch")
+    path = directory / "benchmark.json"
+    payload = path.read_bytes()
+    if hashlib.sha256(payload).hexdigest() != result["benchmark_sha256"]:
+        raise ValueError("benchmark receipt digest mismatch")
+    document = json.loads(payload)
+    if (not isinstance(document, dict) or document.get("run_id") != directory.name
+            or not isinstance(document.get("result"), dict)):
+        raise ValueError("invalid benchmark receipt")
+    return document["result"]
 
 
 def seconds(value):
@@ -110,7 +128,9 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
     status = json.loads((directory / "status.json").read_text(encoding="utf-8-sig"))
     if not isinstance(status, dict) or (require_id and status.get("run_id") != directory.name):
         raise ValueError("invalid status or mismatched run ID")
-    result = parse_result(status.get("result"))
+    result = read_result(directory, status)
+    raw_result = status.get("result")
+    truncated = not result and isinstance(raw_result, str) and len(raw_result) == 2000
     actions = defaultdict(lambda: dict.fromkeys(CATEGORIES, 0))
     routes = dict.fromkeys(("locked", "fulfilled", "expired", "failed"), 0)
     counts = Counter()
@@ -290,6 +310,7 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
         "status": status.get("state", status.get("status")),
         "phase": status.get("phase"),
         "result_status": result.get("status"),
+        "result_truncated": truncated,
         "hud_first": first,
         "hud_last": last,
         "hud_seconds": duration,

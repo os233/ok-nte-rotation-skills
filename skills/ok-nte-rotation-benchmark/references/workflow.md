@@ -54,6 +54,8 @@ if ($LASTEXITCODE -ne 0 -or !$job.run_id) { throw 'recover original receipt' }
 
 ## 显式启动测轴服务
 
+国服冷启动先按 MCP 编排技能的「官方启动器后台点击」操作。游戏未启动时不直接运行游戏本体。先点击官方启动器的「开始游戏」，确认唯一新窗口，再后台点击「进入游戏」。核实队伍 HUD 和客户端 PID 后再启动 MCP。游戏重启后不要沿用旧 PID 和窗口句柄。
+
 从宿主根目录执行，先确认目标窗口和授权。仅查看服务状态时执行 `guide` 即可。检查启动权限时再执行带 `--check-only` 的命令。以下站号和上行队号为示例。
 
 ```powershell
@@ -104,6 +106,8 @@ $run
 ```
 
 ## 2. 按 ID 续查
+
+宿主将任务返回值限制为 2,000 个字符。工作流在超出限制时将完整 JSON 独占写入同一运行目录的 `benchmark.json`，回执只返回原 ID 和 SHA-256。续查、汇总和历史筛选会先验证目录、ID 和摘要。短回执沿用内联结果。单独复制 `status.json` 无法复盘长回执。历史记录已被截断且没有完整文件时，保留验收失败，按原日志和画面核实业务结果。
 
 ```powershell
 & $ProjectPython @online resume $run --timeout 1200

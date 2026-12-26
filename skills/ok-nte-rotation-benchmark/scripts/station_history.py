@@ -6,7 +6,7 @@ import math
 import re
 from statistics import median
 
-from summarize_benchmark import compare, parse_result, summarize
+from summarize_benchmark import compare, read_result, summarize
 
 STAMP = re.compile(r"^([01]\d|2[0-3]):([0-5]\d):([0-5]\d)\.(\d{3})\s")
 BRANCHES = {
@@ -53,6 +53,7 @@ def timeline(path, *, upper_only=False):
     recoveries = timeouts = reversals = clicks = failures = stops = 0
     tracked = directions = wave_logging = False
     ambiguous = False
+    rechecking = fighting = False
     with path.open(encoding="utf-8-sig", errors="replace") as stream:
         for line in stream:
             match = STAMP.match(line)
@@ -91,12 +92,23 @@ def timeline(path, *, upper_only=False):
                 times["lower"] = now
                 side = None
             if "Task:进入半场: " in line and not upper_only:
+                previous_side = side
                 side = "upper" if "上行线" in line else "lower" if "下行线" in line else None
                 if side in times:
-                    ambiguous = True
-                times[side] = now
+                    if side != previous_side or fighting or not rechecking:
+                        ambiguous = True
+                else:
+                    times[side] = now
+                    fighting = False
+                rechecking = False
             if not side:
                 continue
+            if "Task:检测到 buff 介绍弹窗" in line or "Task:停止寻路: 波次复核" in line:
+                rechecking = True
+            if "combat session started" in line or "combat first engage" in line:
+                fighting = True
+            if "已点击开始挑战" in line or "Task:进入 " in line:
+                rechecking = False
             for token, name in BRANCHES.items():
                 if token in line:
                     observed.add(name)
@@ -235,11 +247,11 @@ def select_runs(root, args):
     for path in root.glob("*/status.json"):
         try:
             status = json.loads(path.read_text("utf-8-sig"))
+            if not isinstance(status, dict):
+                continue
+            result = read_result(path.parent, status)
         except (OSError, ValueError):
             continue
-        if not isinstance(status, dict):
-            continue
-        result = parse_result(status.get("result"))
         created = status.get("created_at")
         if (
             result.get("station") == args.station

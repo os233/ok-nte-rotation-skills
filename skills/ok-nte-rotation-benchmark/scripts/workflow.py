@@ -232,7 +232,16 @@ def monitored_entry(source, cli):
         if hashlib.sha256(observer.read_bytes()).hexdigest() != {digest!r}:
             raise RuntimeError("MCP focus module changed")
         with runpy.run_path(str(observer))["monitor"](self):
-            return self._benchmark_body()
+            result = self._benchmark_body()
+            if not isinstance(result, dict) or len(repr(result)) <= 2000:
+                return result
+            import json
+            rid = self.executor.current_job.owner.removeprefix("mcp:")
+            path = Path("logs/mcp") / rid / "benchmark.json"
+            payload = json.dumps(dict(run_id=rid, result=result), allow_nan=False).encode()
+            with path.open("xb") as stream:
+                stream.write(payload)
+            return dict(benchmark_sha256=hashlib.sha256(payload).hexdigest(), run_id=rid)
 
     def _benchmark_body(self):"""
     return source.replace(marker, wrapper)
@@ -280,6 +289,8 @@ def submit(args):
 
 
 def reasons(data):
+    if data.get("result_truncated"):
+        return ["truncated MCP result; verify original log and screen evidence"]
     issues = []
     mode = data["mode"]
     full = mode in ("full", "full_station", "station")

@@ -4,7 +4,7 @@ import runpy
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import chdir, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -362,6 +362,26 @@ class Workflow(unittest.TestCase):
         self.assertIsNone(row["lower_recoveries"])
         self.assertNotIn("hidden_first", row["observed"])
 
+    def test_history_recognizes_same_half_navigation_rechecks_only_before_combat(self):
+        from station_history import timeline
+
+        log = self.root / "run.log"
+        start = "12:00:01.000 INFO Task:进入半场: 上行线\n"
+        popup = "12:00:02.000 INFO Task:检测到 buff 介绍弹窗\n"
+        again = "12:00:03.000 INFO Task:进入半场: 上行线\n"
+        loaded = "12:00:04.000 INFO Task:load char success A\n"
+        wave = "12:00:05.000 INFO Task:停止寻路: 波次复核\n"
+        marker = "12:00:06.000 INFO Task:进入半场: 上行线\n"
+        log.write_text(start + popup + again + loaded + wave + marker, encoding="utf8")
+        row = timeline(log)
+        self.assertFalse(row["ambiguous"])
+        self.assertEqual(row["upper_load_s"], 3.0)
+        combat = "12:00:04.500 INFO BaseCombatTask:combat session started\n"
+        for repeated in (start + again, start + combat + wave + marker,
+                         start + again.replace("上行线", "下行线") + wave + marker):
+            log.write_text(repeated, encoding="utf8")
+            self.assertTrue(timeline(log)["ambiguous"])
+
     def test_monitor_wraps_all_temporary_entries_and_restores_on_failure(self):
         monitor = self.root / "mcp_focus.py"
         monitor.write_text(
@@ -386,6 +406,44 @@ class Workflow(unittest.TestCase):
         monitor.write_text("")
         with self.assertRaisesRegex(RuntimeError, "module changed"):
             task.run()
+
+    def test_long_result_survives_host_limit_and_rejects_wrong_evidence(self):
+        folder = self.run_data(sources=[{"class": "A", "sha256": "a" * 64}] * 30)
+        record = json.loads((folder / "status.json").read_bytes())
+        (self.root / "mcp_focus.py").write_text(
+            "from contextlib import nullcontext\ndef monitor(task): return nullcontext()"
+        )
+        source = ("from pathlib import Path\nimport hashlib\nclass Task:\n"
+                  "    def run(self):\n        return self.result\n")
+        entry = self.root / "entry.py"
+        entry.write_text(wf.monitored_entry(source, self.args.cli), encoding="utf8")
+        task = runpy.run_path(str(entry))["Task"]()
+        task.executor = SimpleNamespace(current_job=SimpleNamespace(owner="mcp:one"))
+        task.result = record["result"]
+        with chdir(self.root):
+            receipt = task.run()
+        self.assertLess(len(repr(receipt)), 2000)
+        record["result"] = repr(task.result)[:2000]
+        (folder / "status.json").write_text(json.dumps(record))
+        truncated = wf.review(self.root, ["one"])
+        self.assertFalse(truncated["accepted"])
+        self.assertTrue(truncated["runs"][0]["result_truncated"])
+        record["result"] = repr(receipt)[:2000]
+        (folder / "status.json").write_text(json.dumps(record))
+        self.assertTrue(wf.review(self.root, ["one"])["accepted"])
+        self.assertEqual(wf.summarize(folder)["sources"], task.result["sources"])
+        record["result"] = repr({**receipt, "run_id": "other"})
+        (folder / "status.json").write_text(json.dumps(record))
+        with self.assertRaisesRegex(ValueError, "ID mismatch"):
+            wf.summarize(folder)
+        record["result"] = repr(receipt)
+        (folder / "status.json").write_text(json.dumps(record))
+        (folder / "benchmark.json").write_bytes(b"{}")
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            wf.summarize(folder)
+        (folder / "benchmark.json").unlink()
+        with self.assertRaises(FileNotFoundError):
+            wf.summarize(folder)
 
     def test_lane_start_keeps_protection_and_does_not_pass_half_presets(self):
         args = ["--project", str(self.root), "--cli", str(self.args.cli),

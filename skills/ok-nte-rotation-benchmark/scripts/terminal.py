@@ -3,7 +3,7 @@
 import json
 import re
 
-from summarize_benchmark import parse_result, seconds
+from summarize_benchmark import parse_result, read_result, seconds
 
 LANES = ("上行线", "中行线", "下行线")
 ENTRY = re.compile(r"^\d{2}:\d{2}:\d{2}\.\d{3} INFO Task:(?:REAL\d+|TERMINAL) (.+)$")
@@ -121,7 +121,7 @@ def read_run(directory, audit):
                 balances.append(int(balance[1]))
     if before is None:
         raise ValueError("missing terminal baseline; check instrumentation or legacy history")
-    result = parse_result(data.get("result"))
+    result = read_result(directory, data)
     if result.get("version", version) != version:
         raise ValueError("terminal version mismatch")
     if "times" in result:
