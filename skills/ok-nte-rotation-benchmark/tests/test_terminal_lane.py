@@ -135,6 +135,7 @@ class LaneTests(unittest.TestCase):
             receipt, rc = workflow.resume(args)
             self.assertEqual(rc, 0)
             self.assertTrue(receipt["accepted"])
+            self.assertFalse(receipt["focus"]["available"])
             self.assertEqual([c.args[1] for c in calls.call_args_list],
                              ["wait", "assert-idle", "audit"])
         args.lane = "lower"
@@ -170,7 +171,10 @@ class LaneTests(unittest.TestCase):
         plugin.mkdir(parents=True)
         (plugin / "trackless_realm.py").write_text("def _challenge_terminal_line(): pass")
         (plugin / "manifest.json").write_text('{"version":"1.0.13"}')
+        for name in ("mcp_focus.py", "mcp_config.py", "mcp_close.py"):
+            (self.root / name).touch()
         args = SimpleNamespace(command="lane", project=self.root, lane="middle", reset_lane=None,
+                               cli=self.root / "mcp_cli.py",
                                expected_pid=42, expected_latest=".", execute=False)
         ready = dict(pid=42, ready_for_baseline=True, mcp_reachable=True, idle=True,
                      latest_run=None, connection={"pid": 42}, input_permissions={"ready": True},
@@ -200,5 +204,6 @@ class LaneTests(unittest.TestCase):
             self.assertFalse(submitted)
             result = workflow.submit(args)
             self.assertEqual(result["next"], "resume run --lane middle")
+            self.assertTrue(result["focus_monitor"])
             self.assertEqual(len(submitted), 1)
             self.assertIn("中行线", submitted[0])

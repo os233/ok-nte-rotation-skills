@@ -8,6 +8,8 @@
 
 ## 推荐流程
 
+第 12 站单路可用 `start --mode lane --check-only` 检查启动权限，按[单路测轴](references/workflow.md#单路测轴)预检和提交。单路、单半场和全站均通过新版 MCP 编排技能记录激活消息及前台切换。`resume` 附带焦点结果，`focus ID` 支持离线复盘。仅对本轮新启的独占服务显式执行 `close`，自动匹配启动权限并恢复受保护配置。见[焦点监测与收尾](references/workflow.md#焦点监测与收尾)。
+
 按[操作指南](references/workflow.md)使用 [workflow.py](scripts/workflow.py)。`submit` 默认只预检，确认后才追加 `--execute` 单次提交；用 `resume` 按原 ID 续查，用 `review` 离线验收与多轮比较，用 `history` 做历次全站对比和导出。每轮只选新入口或下方旧命令之一。
 
 - `start --check-only` 只读核对启动权限，无需创建服务或截图。确认权限匹配后执行一次 `start`，启动后复查实际 MCP 权限再预热。已有在线服务不会被改写，需核对原设置。

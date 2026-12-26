@@ -41,6 +41,8 @@ def mcp(args, *parts, environment=None):
         raise TypeError("unexpected MCP response")
     if parts[0] == "audit" and process.returncode == 2 and data.get("scope") == "local":
         return data
+    if process.returncode == 2 and parts[0] in ("close", "focus-report"):
+        return data
     if process.returncode and parts[0] not in ("wait", "start"):
         permissions = data.get("input_permissions")
         if permissions and not permissions["ready"]:
@@ -71,6 +73,13 @@ def latest_id(runs):
 
 
 def validate_plan(args):
+    if args.mode == "lane":
+        if any(x is not None for x in (args.station, args.upper, args.lower)):
+            raise ValueError("lane startup takes no half-station presets")
+        lane_plugin(args.project)
+        return
+    if args.station is None or args.upper is None:
+        raise ValueError("half-station mode requires --station and --upper")
     plugin = args.project / "ok_import/trackless_realm/trackless_realm.py"
     if args.station == 12 and plugin.is_file() and re.search(
         r"(?m)^\s*def _run_terminal\(", plugin.read_text("utf-8-sig")
@@ -101,11 +110,18 @@ def warmup(args, pid=None):
     return report
 
 
+def require_orchestration(cli):
+    files = ("mcp_focus.py", "mcp_close.py", "mcp_config.py")
+    if not all(cli.with_name(name).is_file() for name in files):
+        raise ValueError("update the MCP skill for focus, config protection and matching close")
+
+
 def start(args):
     validate_plan(args)
+    require_orchestration(args.cli)
     if not 0.3 <= args.poll_interval <= 60 or not 1 <= args.combat_timeout <= 600:
         raise ValueError("invalid poll interval or combat timeout")
-    settings = {
+    settings = {} if args.mode == "lane" else {
         "STATION": args.station,
         "UPPER_TEAM": args.upper,
         "LOWER_TEAM": args.lower or "",
@@ -132,14 +148,16 @@ def start(args):
         return {**result, "error": "input_permissions_unconfirmed", "next": "guide"}, 2
     if args.check_only:
         return result, 0
-    result["settings_applied"] = result["started"]
+    result["settings_applied"] = result["started"] and bool(settings)
+    result["mode"] = args.mode
     try:
         result["capture"] = warmup(args, result["pid"])
     except ValueError as exc:
         return {**result, "capture_ready": False, "error": str(exc), "next": "guide"}, 2
     result["capture_ready"] = True
     result["next"] = (
-        "verify_window_and_preflight" if result["started"] else "verify_existing_settings"
+        "verify_window_and_preflight" if result["started"] or args.mode == "lane"
+        else "verify_existing_settings"
     )
     return result, 0
 
@@ -154,21 +172,26 @@ class SingleLane(argparse.Action):
         setattr(namespace, self.dest, values)
 
 
-def lane_plan(args):
-    if args.reset_lane is not None and args.reset_lane != args.lane:
-        raise ValueError("reset-lane must match the selected lane")
-    if args.execute and (not args.expected_pid or not args.expected_latest):
-        raise ValueError("lane execution requires expected-pid and expected-latest from preflight")
-    folder = args.project / "ok_import/trackless_realm"
+def lane_plugin(project):
+    folder = project / "ok_import/trackless_realm"
     source = (folder / "trackless_realm.py").read_bytes()
     version = json.loads((folder / "manifest.json").read_bytes())["version"]
     if (not re.fullmatch(r"\d+\.\d+\.\d+", version)
             or b"def _challenge_terminal_line(" not in source):
         raise ValueError("three-lane plugin required")
+    return version, hashlib.sha256(source).hexdigest()
+
+
+def lane_plan(args):
+    if args.reset_lane is not None and args.reset_lane != args.lane:
+        raise ValueError("reset-lane must match the selected lane")
+    if args.execute and (not args.expected_pid or not args.expected_latest):
+        raise ValueError("lane execution requires expected-pid and expected-latest from preflight")
+    version, digest = lane_plugin(args.project)
     return {
         "mode": "lane", "station": 12, "lane": args.lane,
         "reset_lane": args.reset_lane, "plugin_version": version,
-        "plugin_sha256": hashlib.sha256(source).hexdigest(),
+        "plugin_sha256": digest,
     }
 
 
@@ -179,6 +202,7 @@ def preflight(args):
         validate_plan(args)
         details = dict(mode=args.mode, station=args.station, upper_team=args.upper,
                        lower_team=args.lower)
+    require_orchestration(args.cli)
     ready = mcp(args, "preflight", "--check-mcp", "--target-exe", "HTGame.exe")
     if ready.get("ready_for_baseline") is not True or ready.get("mcp_reachable") is not True:
         raise ValueError("MCP preflight failed")
@@ -191,8 +215,27 @@ def preflight(args):
         "pid": pid,
         "latest_id": latest_id(ready.get("runs", {})),
         "input_permissions": ready.get("input_permissions"),
+        "focus_monitor": True,
         **details,
     }
+
+
+def monitored_entry(source, cli):
+    marker = "    def run(self):"
+    if source.count(marker) != 1:
+        raise ValueError("expected a single benchmark run method")
+    module = cli.with_name("mcp_focus.py")
+    digest = hashlib.sha256(module.read_bytes()).hexdigest()
+    wrapper = f"""    def run(self):
+        import runpy
+        observer = Path({str(module)!r})
+        if hashlib.sha256(observer.read_bytes()).hexdigest() != {digest!r}:
+            raise RuntimeError("MCP focus module changed")
+        with runpy.run_path(str(observer))["monitor"](self):
+            return self._benchmark_body()
+
+    def _benchmark_body(self):"""
+    return source.replace(marker, wrapper)
 
 
 def submit(args):
@@ -219,6 +262,7 @@ def submit(args):
     if source.count(marker) != 1:
         raise ValueError("entry has no unique plan guard")
     source = source.replace(marker, f"{key} = {expected!r}")
+    source = monitored_entry(source, args.cli)
     compile(source, name, "exec")
     # The host reads the entire file synchronously before returning the run ID.
     with tempfile.TemporaryDirectory() as tmp:
@@ -374,6 +418,48 @@ def review(root, ids, baseline=None, threshold=DEFAULT_ROLLBACK_SECONDS, *, diag
     return report
 
 
+def focus_report(args, rid):
+    directory = args.project / "logs/mcp" / run_id(rid)
+    if not (directory / "focus").is_dir():
+        return {"available": False, "reason": "no_focus_record"}
+    result = mcp(args, "focus-report", str(directory))
+    rows = result.get("rows", [])
+    if (result.get("scope") != "local" or result.get("submitted") is not False
+            or result.get("invalid") or len(rows) != 1 or rows[0]["run_id"] != rid):
+        return {"available": False, "reason": "unconfirmed_focus_record"}
+    return {**rows[0], "available": True}
+
+
+def close_session(args):
+    if args.expected_pid <= 0:
+        raise ValueError("expected a positive service PID")
+    if args.expected_latest != ".":
+        run_id(args.expected_latest)
+    receipt = args.project / "logs/mcp/.started.json"
+    protected = {}
+    if receipt.is_file():
+        owner = json.loads(receipt.read_bytes())
+        if "config_guard" in owner:
+            protected = owner["config_guard"]["files"]
+            if not isinstance(protected, dict) or not protected:
+                raise ValueError("invalid config receipt")
+    result = mcp(args, "close", "--expected-pid", str(args.expected_pid),
+                 "--expected-latest", args.expected_latest)
+    if result.get("closed") is not True:
+        return {**result, "next": "guide"}, 2
+    if (result.get("pid") != args.expected_pid or result.get("submitted") is not False
+            or type(result.get("launcher_elevated")) is not bool
+            or result["launcher_elevated"] is not result.get("closer_elevated")):
+        return {**result, "error": "unconfirmed_close_receipt", "next": "guide"}, 2
+    configs = result.get("configs", {})
+    if result.get("error"):
+        return {**result, "next": "verify_config"}, 2
+    if (not isinstance(configs, dict) or protected.keys() - configs.keys()
+            or any(state not in ("restored", "unchanged") for state in configs.values())):
+        return {**result, "error": "unconfirmed_configs", "next": "verify_config"}, 2
+    return result, 0
+
+
 def resume(args):
     rid = run_id(args.run_id)
     result = mcp(args, "wait", rid, "--timeout", str(args.timeout))
@@ -385,6 +471,7 @@ def resume(args):
     if result.get("status") not in ("succeeded", "failed", "cancelled"):
         raise ValueError("unconfirmed wait state")
     pid = idle(args, "--run-id", rid)
+    focus = focus_report(args, rid)
     if getattr(args, "lane", None):
         from terminal import read_run
 
@@ -396,18 +483,21 @@ def resume(args):
         if row["lane"] != LANE_NAMES[args.lane]:
             raise ValueError("wrong lane receipt")
         accepted = row["lane_sec"] is not None
-        return {**row, "idle": True, "pid": pid, "accepted": accepted}, 0 if accepted else 4
+        return {**row, "idle": True, "pid": pid, "accepted": accepted,
+                "focus": focus}, 0 if accepted else 4
     if result.get("status") != "succeeded":
         return {
             "run_id": rid,
             "state": result.get("status"),
             "phase": result.get("phase"),
+            "focus": focus,
             "idle": True,
             "pid": pid,
             "accepted": False,
         }, 4
     data = review(args.project, [rid])
-    return {**data, "idle": True, "pid": pid, "run_id": rid}, 0 if data["accepted"] else 4
+    return {**data, "idle": True, "pid": pid, "run_id": rid,
+            "focus": focus}, 0 if data["accepted"] else 4
 
 
 def dependency_report(args):
@@ -428,6 +518,12 @@ def dependency_report(args):
                 "Install https://github.com/os233/ok-use-ok-mcp-orchestration "
                 "and pass --cli <skill>/scripts/mcp_cli.py before doctor."
             )
+        else:
+            try:
+                require_orchestration(args.cli)
+            except ValueError as exc:
+                missing.append("mcp-focus-config-close")
+                hints.append(str(exc))
         files = (
             "src/config.py",
             "src/sound_trigger/SoundCombatContext.py",
@@ -455,6 +551,11 @@ def main(argv=None):
     doctor = commands.add_parser("doctor", help="Check local dependencies without starting MCP")
     doctor.add_argument("mode", choices=("live", "desktop", "ocr"))
     commands.add_parser("warmup", help="verify fresh idle frame without a task")
+    focus = commands.add_parser("focus", help="read focus evidence for a single local run")
+    focus.add_argument("run_id")
+    close = commands.add_parser("close", allow_abbrev=False, help="close one owned idle service")
+    close.add_argument("--expected-pid", type=int, required=True)
+    close.add_argument("--expected-latest", required=True)
     plan = commands.add_parser("submit", help="online preflight only unless --execute")
     launch = commands.add_parser("start", help="start service only, never submit")
     launch.add_argument("--check-only", action="store_true",
@@ -465,9 +566,10 @@ def main(argv=None):
     launch.add_argument("--poll-interval", type=float, default=2.0)
     launch.add_argument("--combat-timeout", type=int, default=360)
     for command in (plan, launch):
-        command.add_argument("--mode", choices=("upper", "full"), required=True)
-        command.add_argument("--station", type=int, choices=range(1, 13), required=True)
-        command.add_argument("--upper", type=int, choices=range(1, 7), required=True)
+        modes = ("upper", "full", "lane") if command is launch else ("upper", "full")
+        command.add_argument("--mode", choices=modes, required=True)
+        command.add_argument("--station", type=int, choices=range(1, 13), required=command is plan)
+        command.add_argument("--upper", type=int, choices=range(1, 7), required=command is plan)
         command.add_argument("--lower", type=int, choices=range(1, 7))
     lane = commands.add_parser(
         "lane", allow_abbrev=False, help="one terminal lane, preflight only unless --execute"
@@ -542,6 +644,12 @@ def main(argv=None):
             data, code = history(args, run_id, reasons)
         elif args.command == "warmup":
             data, code = warmup(args), 0
+        elif args.command == "close":
+            require_orchestration(args.cli)
+            data, code = close_session(args)
+        elif args.command == "focus":
+            data = focus_report(args, args.run_id)
+            code = 0 if data["available"] else 2
         elif args.command == "start":
             data, code = start(args)
         elif args.command in ("submit", "lane"):
@@ -562,6 +670,8 @@ def main(argv=None):
         data = {"error": str(exc) if type(exc) is ValueError else type(exc).__name__}
         if args.command == "start":
             data.update(submitted=False, next="guide")
+        if args.command == "close":
+            data.update(closed=None, submitted=False, next="guide")
         if args.command == "resume":
             data["run_id"] = args.run_id
         if args.command in ("submit", "lane") and args.execute:

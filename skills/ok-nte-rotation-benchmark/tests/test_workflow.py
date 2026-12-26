@@ -1,5 +1,6 @@
 import io
 import json
+import runpy
 import sys
 import tempfile
 import unittest
@@ -18,8 +19,11 @@ class Workflow(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+        for name in ("mcp_cli.py", "mcp_focus.py", "mcp_config.py", "mcp_close.py"):
+            (self.root / name).touch()
         self.args = SimpleNamespace(
             project=self.root,
+            cli=self.root / "mcp_cli.py",
             mode="upper",
             station=12,
             upper=6,
@@ -357,6 +361,110 @@ class Workflow(unittest.TestCase):
         self.assertEqual(row["first_click_s"], 0.3)
         self.assertIsNone(row["lower_recoveries"])
         self.assertNotIn("hidden_first", row["observed"])
+
+    def test_monitor_wraps_all_temporary_entries_and_restores_on_failure(self):
+        monitor = self.root / "mcp_focus.py"
+        monitor.write_text(
+            "from contextlib import contextmanager\n@contextmanager\n"
+            "def monitor(task):\n    task.active = True\n    try: yield\n"
+            "    finally: task.active = False\n"
+        )
+        for name in ("run_terminal_lane.py", "run_upper_benchmark.py",
+                     "run_full_station_benchmark.py"):
+            source = (ROOT / "scripts" / name).read_text(encoding="utf8")
+            compile(wf.monitored_entry(source, self.args.cli), name, "exec")
+        source = ("from pathlib import Path\nimport hashlib\nclass Task:\n"
+                  "    def run(self):\n        assert self.active\n"
+                  "        raise RuntimeError('test failure')\n")
+        entry = self.root / "monitored.py"
+        entry.write_text(wf.monitored_entry(source, self.args.cli), encoding="utf-8")
+        scope = runpy.run_path(str(entry))
+        task = scope["Task"]()
+        with self.assertRaisesRegex(RuntimeError, "test failure"):
+            task.run()
+        self.assertFalse(task.active)
+        monitor.write_text("")
+        with self.assertRaisesRegex(RuntimeError, "module changed"):
+            task.run()
+
+    def test_lane_start_keeps_protection_and_does_not_pass_half_presets(self):
+        args = ["--project", str(self.root), "--cli", str(self.args.cli),
+                "start", "--mode", "lane"]
+        response = {**self.ready, "state": "idle", "started": True,
+                    "protected_configs": ["devices.json"]}
+        with (patch.object(wf, "lane_plugin", return_value=("1.0.17", "sha")),
+              patch.object(wf, "mcp", side_effect=[response, self.ready]) as call,
+              redirect_stdout(io.StringIO()) as out):
+            self.assertEqual(wf.main(args), 0)
+            data = json.loads(out.getvalue())
+            self.assertFalse(data["settings_applied"])
+            self.assertEqual(data["protected_configs"], ["devices.json"])
+            self.assertEqual(call.call_args_list[0].kwargs["environment"], {})
+            self.assertEqual([c.args[1] for c in call.call_args_list], ["start", "warmup"])
+        with patch.object(wf, "mcp") as call, redirect_stdout(io.StringIO()):
+            self.assertEqual(wf.main([*args, "--upper", "1"]), 2)
+            call.assert_not_called()
+
+    def test_close_checks_handoff_and_preserves_config_errors(self):
+        self.args.expected_pid = 4
+        self.args.expected_latest = "job"
+        ok = {"closed": True, "submitted": False, "pid": 4, "via": "ok-use",
+              "launcher_elevated": True, "closer_elevated": True,
+              "configs": {"devices.json": "restored"}}
+        for receipt, code in [(ok, 0), (dict(ok, pid=5), 2), (dict(ok, closer_elevated=False), 2),
+                              (dict(ok, configs={"devices.json": "conflict"}), 2),
+                              ({"closed": None, "reason": "close_unconfirmed"}, 2)]:
+            with patch.object(wf, "mcp", return_value=receipt) as call:
+                result, rc = wf.close_session(self.args)
+                self.assertEqual(rc, code)
+                self.assertEqual(result["closed"], receipt["closed"])
+                call.assert_called_once_with(self.args, "close", "--expected-pid", "4",
+                                             "--expected-latest", "job")
+
+    def test_close_requires_a_result_for_each_protected_file(self):
+        self.args.expected_pid = 4
+        self.args.expected_latest = "one"
+        directory = self.root / "logs/mcp"
+        directory.mkdir(parents=True)
+        files = {"devices.json": {}, "TracklessRealmTask.json": {}}
+        (directory / ".started.json").write_text(json.dumps(
+            {"pid": 4, "config_guard": {"files": files}}
+        ))
+        receipt = {"closed": True, "submitted": False, "pid": 4, "launcher_elevated": False,
+                   "closer_elevated": False, "configs": {"devices.json": "unchanged"}}
+        with patch.object(wf, "mcp", return_value=receipt):
+            result, code = wf.close_session(self.args)
+            self.assertEqual(code, 2)
+            self.assertTrue(result["closed"])
+            self.assertEqual(result["next"], "verify_config")
+            receipt["configs"]["TracklessRealmTask.json"] = "restored"
+            self.assertEqual(wf.close_session(self.args)[1], 0)
+
+    def test_focus_only_reads_the_requested_run(self):
+        self.run_data()
+        with patch.object(wf, "mcp") as call:
+            self.assertFalse(wf.focus_report(self.args, "one")["available"])
+            call.assert_not_called()
+        folder = self.root / "logs/mcp/one"
+        (folder / "focus").mkdir()
+        for rid in ("one", "other"):
+            report = {"scope": "local", "submitted": False,
+                      "rows": [{"run_id": rid, "activations": 2}]}
+            with patch.object(wf, "mcp", return_value=report) as call:
+                self.assertEqual(wf.focus_report(self.args, "one")["available"], rid == "one")
+                call.assert_called_once_with(self.args, "focus-report", str(folder))
+
+    def test_resume_reports_event_only_even_when_battle_fails(self):
+        self.run_data()
+        (self.root / "logs/mcp/one/focus").mkdir()
+        row = {"run_id": "one", "game_events": 1, "game_samples": 0, "event_only": True}
+        report = {"scope": "local", "submitted": False, "rows": [row]}
+        wait = {"run_id": "one", "status": "failed"}
+        with patch.object(wf, "mcp", side_effect=[wait, self.ready, report]):
+            result, code = wf.resume(self.args)
+        self.assertEqual(code, 4)
+        self.assertTrue(result["focus"]["event_only"])
+        self.assertFalse(result["accepted"])
 
     def test_start_checks_target_before_warmup(self):
         self.args.wait_ready = 45

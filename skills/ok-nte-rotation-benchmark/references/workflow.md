@@ -5,7 +5,7 @@
 用 `lane` 单独测限时第 12 站的上行（upper）、中行（middle）或下行（lower）。指定一路无需先通关其他路线。每次只跑一局，完成后留在准备页。采用游戏已保存的四人和当前角色实现，不套用预设，不自动换装、不按 X、不花羽毛、不领赏。记录现有被动增益，比较时保持相同条件。
 
 1. 核对用户授权、当前游戏槽序、固定队或角色中心绑定、目标插件和窗口。需要带三路接口的插件，按 1.0.13 适配。升级插件后确认 MCP 实际加载版本。不要用满星成绩做未授权的试跑。重置会清除本路旧成绩，后续失败不会自动恢复。
-2. `$flow` 指本技能 scripts/workflow.py，`$cli` 指编排技能 scripts/mcp_cli.py。从简中路线图或终点站准备页开始。按编排技能核实或启动独占 MCP。入口把计划写入临时任务，不依赖旧双半场环境变量。例子只预检中行。
+2. `$flow` 指本技能 scripts/workflow.py，`$cli` 指编排技能 scripts/mcp_cli.py。从简中路线图或终点站准备页开始。按[启动说明](#显式启动测轴服务)核实独占 MCP。单路冷启动用 `start --mode lane --check-only` 检查权限，不传站号或预设。入口把计划写入临时任务，不依赖旧双半场环境变量。例子只预检中行。
 
 ```powershell
 $online = @($flow, '--project', '.', '--cli', $cli)
@@ -158,6 +158,22 @@ $once = $job + @('--expected-pid', $ready.pid, '--expected-latest', $ready.lates
 
 exit_sec 从开始结束行程起算，包含退站复核。MCP 总时长包含退站。比较旧版时另列扣除 exit_sec 的时长。战斗末帧、清站双帧读数和退站分开记录。转向索敌日志中的 4.5 秒是预算，须对齐实际退出时间及成绩弹窗或切线证据。
 
-## 预检权限与退出服务
+## 焦点监测与收尾
 
-使用支持 `preflight --target-exe` 的编排工具。测轴自动核对 HTGame.exe 和 MCP 的令牌提升状态，检查缺失时拒绝提交。终态确认空闲后，仅对本轮启动且独占的服务使用 `mcp_cli.py --project . close --expected-pid PID --expected-latest ID`。服务退出后核对备份与临时文件再还原。
+单路、单半场和全站共用此流程。先运行 `doctor live`，确保编排技能包含 `mcp_focus.py`、`mcp_config.py` 和 `mcp_close.py`。预检核对 HTGame.exe 与 MCP 的输入权限。保留启动回执的 `started`、PID、`protected_configs`。单路启动没有双半场参数，`settings_applied=false` 属正常情况。
+
+`lane` 和 `submit` 在临时任务中核对监测模块摘要，覆盖任务主体并沿用宿主的输入逻辑。运行时保持游戏在后台。监测启动失败时停止本次任务，先查原 ID。直接提交旧脚本不会自动监测。`resume` 确认终态和空闲后返回 `focus`，也可在关服后按原 ID 只读复盘。
+
+```powershell
+.\.venv\Scripts\python.exe @online focus $job.run_id
+```
+
+`activations` 和 `posted` 分别表示激活消息调用数和成功投递数。用 `game_events` 和 `game_samples` 判断游戏是否切到前台。`event_only=true` 表示采样间隙也记录到切换。`other_events` 是其他窗口的切换。未模拟打字时不评价丢键。`available=false` 表示证据不足，不能按零次统计。成绩和焦点分别验收，不为补记录重打。
+
+先核实最终画面、终态和空闲。仅本轮新启且独占的服务可关闭。核对 `$job.pid` 与启动 PID 一致，`$job.run_id` 仍是最新记录。复用他人服务时跳过此步。多轮只在最后一局收尾。
+
+```powershell
+.\.venv\Scripts\python.exe @online close --expected-pid $job.pid --expected-latest $job.run_id
+```
+
+普通终端可以发起收尾。若启动时已提升，编排工具自动交给已授权的高权限 ok-use，不弹 UAC。确认 `closed=true`、`launcher_elevated` 与 `closer_elevated` 一致，保护清单逐项为 `restored` 或 `unchanged`。只还原启动时已存在的 `devices.json` 和 `TracklessRealmTask.json` 中已知的初始化改动。遇到冲突保留备份，核对用户变更。回执不明先查 guide 和配置，不重发关闭命令。
