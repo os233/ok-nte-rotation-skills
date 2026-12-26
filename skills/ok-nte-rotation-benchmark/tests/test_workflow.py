@@ -15,6 +15,20 @@ import workflow as wf  # noqa: E402
 
 
 class Workflow(unittest.TestCase):
+    def test_login_forwards_authorization_only_explicitly_and_checks_restore(self):
+        args = ["--project", str(self.root), "--cli", str(self.root / "mcp_cli.py"),
+                "login", "--launch-dir", str(self.root), "--ok-use-pid", "42"]
+        for allow, borrowed, restored, code in ((False, False, True, 0), (False, True, True, 2),
+                                                (True, True, True, 0), (True, True, False, 2)):
+            reply = {"phase": "login", "next": "verify_hud", "submitted": False,
+                     "borrowed": borrowed, "restored": restored}
+            with (patch.object(wf, "mcp", return_value=reply) as call,
+                  redirect_stdout(io.StringIO())):
+                self.assertEqual(wf.main(args + (["--allow-foreground"] if allow else [])), code)
+                self.assertEqual(call.call_count, 1)
+                self.assertEqual(call.call_args.args[1], "login")
+                self.assertEqual("--allow-foreground" in call.call_args.args, allow)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

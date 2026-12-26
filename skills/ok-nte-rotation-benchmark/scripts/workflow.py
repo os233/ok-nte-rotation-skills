@@ -41,7 +41,7 @@ def mcp(args, *parts, environment=None):
         raise TypeError("unexpected MCP response")
     if parts[0] == "audit" and process.returncode == 2 and data.get("scope") == "local":
         return data
-    if process.returncode == 2 and parts[0] in ("close", "focus-report"):
+    if process.returncode == 2 and parts[0] in ("close", "focus-report", "login"):
         return data
     if process.returncode and parts[0] not in ("wait", "start"):
         permissions = data.get("input_permissions")
@@ -562,6 +562,10 @@ def main(argv=None):
     doctor = commands.add_parser("doctor", help="Check local dependencies without starting MCP")
     doctor.add_argument("mode", choices=("live", "desktop", "ocr"))
     commands.add_parser("warmup", help="verify fresh idle frame without a task")
+    login = commands.add_parser("login", allow_abbrev=False, help="NTE login before MCP startup")
+    login.add_argument("--launch-dir", type=Path, required=True)
+    login.add_argument("--ok-use-pid", type=int, required=True)
+    login.add_argument("--allow-foreground", action="store_true")
     focus = commands.add_parser("focus", help="read focus evidence for a single local run")
     focus.add_argument("run_id")
     close = commands.add_parser("close", allow_abbrev=False, help="close one owned idle service")
@@ -653,6 +657,15 @@ def main(argv=None):
             from station_history import history
 
             data, code = history(args, run_id, reasons)
+        elif args.command == "login":
+            options = ["--launch-dir", str(args.launch_dir.resolve()), "--ok-use-pid",
+                       str(args.ok_use_pid)]
+            if args.allow_foreground:
+                options.append("--allow-foreground")
+            data = mcp(args, "login", *options)
+            code = 0 if (data.get("phase") == "login" and data.get("next") == "verify_hud"
+                         and data.get("submitted") is False and data.get("restored") is True
+                         and (args.allow_foreground or data.get("borrowed") is False)) else 2
         elif args.command == "warmup":
             data, code = warmup(args), 0
         elif args.command == "close":

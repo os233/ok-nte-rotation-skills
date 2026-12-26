@@ -54,7 +54,13 @@ if ($LASTEXITCODE -ne 0 -or !$job.run_id) { throw 'recover original receipt' }
 
 ## 显式启动测轴服务
 
-国服冷启动先按 MCP 编排技能的「官方启动器后台点击」操作。游戏未启动时不直接运行游戏本体。先点击官方启动器的「开始游戏」，确认唯一新窗口，再后台点击「进入游戏」。核实队伍 HUD 和客户端 PID 后再启动 MCP。游戏重启后不要沿用旧 PID 和窗口句柄。
+国服冷启动按 MCP 编排技能的「官方启动器后台点击」操作。仅从官方启动器进入，新窗口通过保护后，在 MCP 离线时执行下方命令。使用本轮启动目录和 ok-use 服务 PID，重启后重新核实。
+
+```powershell
+.\.venv\Scripts\python.exe -B $flow --project . --cli $cli login --launch-dir $newFolder --ok-use-pid $desktopPid
+```
+
+默认后台等待，只有用户明确授权本轮短暂前台登录时才能追加 `--allow-foreground`。该入口复用编排技能，不会启动 MCP 或提交战斗。未就绪时检查本地登录截图，已点击时禁止重复提交。核实 `verify_hud`、实际队伍 HUD、窗口恢复和客户端 PID 后再启动 MCP。分别报告启动、登录和战斗，缺少连续记录时不声称全程后台。
 
 从宿主根目录执行，先确认目标窗口和授权。仅查看服务状态时执行 `guide` 即可。检查启动权限时再执行带 `--check-only` 的命令。以下站号和上行队号为示例。
 

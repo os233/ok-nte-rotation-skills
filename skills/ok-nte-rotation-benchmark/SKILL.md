@@ -44,7 +44,7 @@ description: 用于三路终点站单独测上行、中行或下行、预设检�
 
 ## 服务与提交分开
 
-冷启动国服时，先读 MCP 编排技能的 `references/mcp-client.md` 中「官方启动器后台点击」。用 ok-use 后台点击官方启动器的「开始游戏」，再点击游戏窗口的「进入游戏」。确认队伍 HUD 后再执行测轴启动预检。
+冷启动国服时，先读 MCP 编排技能的 `references/mcp-client.md` 中「官方启动器后台点击」。由官方启动器打开客户端，再用 [login](references/workflow.md#显式启动测轴服务) 等待登录控件并限次点击。默认后台，仅本轮获明确授权时才加 `--allow-foreground`。确认队伍 HUD 和原窗口恢复后再预检测轴服务。启动、登录与战斗分开验收。
 
 通过工作流提交的长回执会在本轮目录保存 `benchmark.json`。复盘时和 `status.json`、`run.log` 一起保留。缺失、校验失败或旧记录遭截断时只复核原有证据，不重投。
 
