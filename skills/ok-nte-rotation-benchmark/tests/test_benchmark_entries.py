@@ -29,7 +29,14 @@ def load(path):
     realm.ROUTE_SPECIAL = "special"
     realm.ROUTE_STATION_COUNT = {"special": 12}
     with patch.dict(sys.modules, modules):
-        return runpy.run_path(str(path))
+        result = runpy.run_path(str(path))
+    # Timing tests stub the host's loader and class registry.
+    if path in ENTRIES:
+        result["Task"].run.__globals__.update(
+            arm_benchmark=Mock(), rotation_receipt=Mock(return_value={}),
+            capture_rotation=Mock(),
+        )
+    return result
 
 
 class Entries(unittest.TestCase):
@@ -39,20 +46,30 @@ class Entries(unittest.TestCase):
                 with self.subTest(path=path), self.assertRaisesRegex(ValueError, "terminal"):
                     load(path)["Task"]().run()
 
-    def test_source_metadata_uses_loaded_module_without_paths(self):
-        import hashlib
+    def test_loaded_module_code_cannot_be_replaced_under_same_name(self):
         import tempfile
+        from contextlib import chdir
+        from importlib.util import module_from_spec, spec_from_file_location
 
-        with tempfile.TemporaryDirectory() as tmp:
-            source = Path(tmp) / "sample.py"
-            source.write_bytes(b"pass")
-            source.with_name("team.json").write_text('{"version":"1.0.0"}')
-            for path in ENTRIES:
-                lookup = load(path)["rotation_sources"]
-                with patch.dict(sys.modules, {"sample": SimpleNamespace(__file__=str(source))}):
-                    rows = lookup([("Hero", "sample")])
-                self.assertEqual(rows, [{"class": "Hero", "version": "1.0.0",
-                                         "sha256": hashlib.sha256(b"pass").hexdigest()}])
+        from rotation_fixture import install_fixture
+        from rotation_guard import _implementation, _loaded_source
+
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
+            install_fixture(Path(tmp))
+            path, row = _implementation(Path(tmp), "external:team/h")
+            spec = spec_from_file_location("test_rotation", path)
+            mod = module_from_spec(spec)
+            mod.BaseChar = object
+            spec.loader.exec_module(mod)
+            with patch.dict(sys.modules, {mod.__name__: mod}):
+                target = dict(row, char_id="H")
+                self.assertEqual(_loaded_source(mod.H, target), row)
+                path.write_bytes(path.read_bytes().replace(b"return 1", b"return 2"))
+                with self.assertRaises(RuntimeError):
+                    _loaded_source(mod.H, target)
+                _, new = _implementation(Path(tmp), target["impl_id"])
+                with self.assertRaises(RuntimeError):
+                    _loaded_source(mod.H, dict(new, char_id="H"))
 
     def test_local_task(self):
         self.assertEqual(len(ENTRIES), 2)
@@ -189,7 +206,8 @@ class Entries(unittest.TestCase):
         task.CONF_ROUTE, task.CONF_UPPER_TEAM = "route", "upper"
         task._lower_handoff = False
         task.sound_action_seq = 0
-        task.chars = [SimpleNamespace(char_id="known")]
+        task.chars = [SimpleNamespace(char_id=c) for c in "ZJHN"]
+        task._check_station_team = Mock()
         task.clock = Mock()
         task.clock.now.side_effect = [0, 3, 15, 15, 20]
         task.read_station_line = Mock(side_effect=[None, "上行线", "上行线", lower])
@@ -200,6 +218,20 @@ class Entries(unittest.TestCase):
                      "combat_once", "log_info", "log_error"):
             setattr(task, name, Mock(return_value=True))
         return task
+
+    @patch.dict(os.environ, OK_NTE_BENCH_EXIT_AFTER_UPPER="0", clear=True)
+    def test_partial_team_never_enters_upper_combat(self):
+        task = self.upper_task()
+        from rotation_guard import capture_rotation
+
+        task.chars = [SimpleNamespace(char_id=c, impl_id=c) for c in ("Z", *["unknown"] * 3)]
+        task._rotation_line = "上行线"
+        task._benchmark_teams = {"上行线": [{"char_id": c, "impl_id": c} for c in "ZJHN"]}
+        task.run.__globals__["capture_rotation"] = capture_rotation
+        with (patch("rotation_guard._loaded_source", return_value={}),
+              self.assertRaisesRegex(RuntimeError, "wrong character")):
+            task.run()
+        task.combat_once.assert_not_called()
 
     @patch.dict(os.environ, OK_NTE_BENCH_EXIT_AFTER_UPPER="0", clear=True)
     def test_upper_timer_samples(self):

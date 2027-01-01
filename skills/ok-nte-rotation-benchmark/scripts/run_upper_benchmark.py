@@ -1,15 +1,10 @@
 """MCP run-task entry for one upper half, starting on the route map."""
 
-import hashlib
-import json
 import os
-import sys
 from collections import deque
-from pathlib import Path
 
-from src.events import communicate
-from src.sound_trigger.SoundCombatContext import SoundCombatContext
-from src.tasks.NTEOneTimeTask import NTEOneTimeTask
+from rotation_guard import arm_benchmark, capture_rotation, rotation_receipt
+
 from ok_import.trackless_realm.trackless_realm import (
     FORMATION_AVATAR_X,
     FORMATION_AVATAR_Y,
@@ -21,7 +16,11 @@ from ok_import.trackless_realm.trackless_realm import (
     TracklessRealmTask,
     formation_slot_has_avatar,
 )
+from src.events import communicate
+from src.sound_trigger.SoundCombatContext import SoundCombatContext
+from src.tasks.NTEOneTimeTask import NTEOneTimeTask
 
+BENCHMARK_PLAN = None
 EXPECTED_PRESETS = None
 
 
@@ -56,29 +55,6 @@ class _CombatExecutorView:
 
     def __getattr__(self, name):
         return getattr(self.executor, name)
-
-
-def rotation_sources(loaded):
-    """Read installed source metadata after combat without importing character code."""
-    rows = []
-    for name, module in loaded:
-        source = getattr(sys.modules.get(module), "__file__", None)
-        row = {"class": name, "sha256": None, "version": None}
-        rows.append(row)
-        if not source:
-            continue
-        path = Path(source)
-        try:
-            row["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
-            manifest = path.with_name("team.json")
-            if manifest.is_file():
-                data = json.loads(manifest.read_bytes())
-                version = data.get("version") if isinstance(data, dict) else None
-                if isinstance(version, str) and len(version) <= 48:
-                    row["version"] = version
-        except (OSError, ValueError):
-            row["metadata_error"] = True
-    return rows
 
 
 class Task(TracklessRealmTask):
@@ -189,8 +165,8 @@ class Task(TracklessRealmTask):
             self.sleep(0.5)
         if self.read_station_line() != "上行线" or not self.in_combat():
             raise RuntimeError("Upper combat not confirmed")
-        if not any(char.char_id != "unknown" for char in self.chars):
-            self._abort_unknown_team()
+        self._check_station_team()
+        capture_rotation(self, "上行线")
 
         self._watch_line_switch = True
         self._line_poll_timer = None
@@ -289,6 +265,7 @@ class Task(TracklessRealmTask):
                 raise ValueError("Guarded submission cannot abandon an existing challenge")
             if exit_after_upper != "1":
                 raise ValueError("Guarded submission requires automatic exit")
+        arm_benchmark(self, BENCHMARK_PLAN)
         original = self.config
         self._confirm_dialog_stuck = 0
         self._preset_baselines = {}
@@ -323,7 +300,7 @@ class Task(TracklessRealmTask):
                 "combat_timeout": self._timeout,
                 "poll_interval": self._interval,
                 "loaded_chars": self._loaded,
-                "sources": rotation_sources(self._loaded),
+                **rotation_receipt(self, BENCHMARK_PLAN),
                 "exit_sec": self._exit_sec,
                 "sound": sound,
                 "sound_actions": self.sound_action_seq,

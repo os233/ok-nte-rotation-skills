@@ -1,14 +1,9 @@
 """MCP run-task entry for both halves, starting on the route map."""
 
-import hashlib
-import json
 import os
-import sys
-from pathlib import Path
 
-from src.events import communicate
-from src.sound_trigger.SoundCombatContext import SoundCombatContext
-from src.tasks.NTEOneTimeTask import NTEOneTimeTask
+from rotation_guard import arm_benchmark, capture_rotation, rotation_receipt
+
 from ok_import.trackless_realm.trackless_realm import (
     PRESET_MAX_TEAM,
     PRESET_MIN_TEAM,
@@ -17,7 +12,11 @@ from ok_import.trackless_realm.trackless_realm import (
     RoundAbort,
     TracklessRealmTask,
 )
+from src.events import communicate
+from src.sound_trigger.SoundCombatContext import SoundCombatContext
+from src.tasks.NTEOneTimeTask import NTEOneTimeTask
 
+BENCHMARK_PLAN = None
 EXPECTED_PRESETS = None
 
 
@@ -91,29 +90,6 @@ class _CombatExecutorView:
 
     def __getattr__(self, name):
         return getattr(self.executor, name)
-
-
-def rotation_sources(loaded):
-    """Read installed source metadata after combat without importing character code."""
-    rows = []
-    for name, module in loaded:
-        source = getattr(sys.modules.get(module), "__file__", None)
-        row = {"class": name, "sha256": None, "version": None}
-        rows.append(row)
-        if not source:
-            continue
-        path = Path(source)
-        try:
-            row["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
-            manifest = path.with_name("team.json")
-            if manifest.is_file():
-                data = json.loads(manifest.read_bytes())
-                version = data.get("version") if isinstance(data, dict) else None
-                if isinstance(version, str) and len(version) <= 48:
-                    row["version"] = version
-        except (OSError, ValueError):
-            row["metadata_error"] = True
-    return rows
 
 
 class Task(TracklessRealmTask):
@@ -232,6 +208,8 @@ class Task(TracklessRealmTask):
         return line
 
     def combat_once(self, wait_combat_time=200, max_combat_time=1200, *args, **kwargs):
+        line = "上行线" if self._current_half == "upper" else "下行线"
+        capture_rotation(self, line)
         half = self._halves[self._current_half]
         remaining = self._timeout - half.elapsed
         if remaining <= 0:
@@ -323,6 +301,7 @@ class Task(TracklessRealmTask):
                 raise ValueError("MCP station or team differs from submitted plan")
             if os.getenv("OK_NTE_BENCH_ALLOW_LEAVE_STATION", "0") != "0":
                 raise ValueError("Guarded submission cannot abandon an existing challenge")
+        arm_benchmark(self, BENCHMARK_PLAN)
         original = self.config
         temporary = {
             "_timeout": timeout,
@@ -374,7 +353,7 @@ class Task(TracklessRealmTask):
                 "upper_team": team,
                 "lower_team": lower_team,
                 "total_elapsed_sec": round(upper.elapsed + lower.elapsed, 2),
-                "sources": rotation_sources(upper.loaded + lower.loaded),
+                **rotation_receipt(self, BENCHMARK_PLAN),
                 "upper": upper.result(),
                 "lower": lower.result(),
             }

@@ -324,6 +324,7 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
         "combat_timeout": result.get("combat_timeout"),
         "exited_to_platform": result.get("exited_to_platform"),
         "sources": result.get("sources"),
+        "rotation_id": result.get("rotation_id"),
         "exit_sec": result.get("exit_sec"),
         "hud_diagnostics": dict(diagnostics),
         "team6": team6 if any(team6.values()) else None,

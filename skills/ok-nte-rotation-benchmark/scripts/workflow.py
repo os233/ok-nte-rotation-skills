@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path
 from statistics import mean, median
 
+from rotation_guard import LANE_NAMES, fingerprint, resolve_rotations, rotation_verified
 from summarize_benchmark import compare, group_sources, seconds, source_id, summarize
 
 DEFAULT_ROLLBACK_SECONDS = 5
@@ -162,9 +163,6 @@ def start(args):
     return result, 0
 
 
-LANE_NAMES = dict(upper="上行线", middle="中行线", lower="下行线")
-
-
 class SingleLane(argparse.Action):
     def __call__(self, parser, namespace, values, option_string=None):
         if getattr(namespace, self.dest, None) is not None:
@@ -195,13 +193,40 @@ def lane_plan(args):
     }
 
 
-def preflight(args):
+def local_plan(args):
     if getattr(args, "command", None) == "lane":
         details = lane_plan(args)
     else:
         validate_plan(args)
         details = dict(mode=args.mode, station=args.station, upper_team=args.upper,
                        lower_team=args.lower)
+    plugin = args.project / "ok_import/trackless_realm/trackless_realm.py"
+    source = plugin.read_bytes()
+    required = (b"def _check_station_team(", b"def _benchmark_portraits_match(")
+    if not all(marker in source for marker in required):
+        raise ValueError("update plugin for strict four-slot benchmark checks")
+    details["plugin_sha256"] = hashlib.sha256(source).hexdigest()
+    if details["mode"] == "lane":
+        rosters = {LANE_NAMES[args.lane]: getattr(args, "roster", None)}
+    else:
+        rosters = {"上行线": getattr(args, "upper_roster", None)}
+        if args.mode == "full":
+            rosters["下行线"] = getattr(args, "lower_roster", None)
+    versions = {}
+    for line in rosters:
+        option = "upper_version" if line == "上行线" else "lower_version"
+        if details["mode"] == "lane":
+            option = "roster_version"
+        if (version := getattr(args, option, None)) is not None:
+            if not re.fullmatch(r"v?\d+(\.\d+){1,3}", version):
+                raise ValueError("invalid requested rotation version")
+            versions[line] = version
+    details["versions"] = versions
+    return {**details, **resolve_rotations(args.project, details, rosters)}
+
+
+def preflight(args):
+    details = local_plan(args)
     require_orchestration(args.cli)
     ready = mcp(args, "preflight", "--check-mcp", "--target-exe", "HTGame.exe")
     if ready.get("ready_for_baseline") is not True or ready.get("mcp_reachable") is not True:
@@ -211,9 +236,11 @@ def preflight(args):
     pid = idle(args)
     if not pid or pid != ready["connection"]["pid"]:
         raise ValueError("MCP instance changed")
+    latest = latest_id(ready.get("runs", {}))
     return {
+        "plan_id": fingerprint((pid, latest, details)),
         "pid": pid,
-        "latest_id": latest_id(ready.get("runs", {})),
+        "latest_id": latest,
         "input_permissions": ready.get("input_permissions"),
         "focus_monitor": True,
         **details,
@@ -227,7 +254,10 @@ def monitored_entry(source, cli):
     module = cli.with_name("mcp_focus.py")
     digest = hashlib.sha256(module.read_bytes()).hexdigest()
     wrapper = f"""    def run(self):
+        import hashlib
         import runpy
+        from pathlib import Path
+
         observer = Path({str(module)!r})
         if hashlib.sha256(observer.read_bytes()).hexdigest() != {digest!r}:
             raise RuntimeError("MCP focus module changed")
@@ -255,9 +285,10 @@ def submit(args):
     if not args.execute:
         capture = warmup(args, plan["pid"])
         return {**plan, "state": "ready", "submitted": False, "capture": capture}
+    if (not expected_pid or getattr(args, "expected_latest", None) != plan["latest_id"]
+            or getattr(args, "expected_plan", None) != plan["plan_id"]):
+        raise ValueError("missing or changed preflight plan, PID or latest record")
     if plan["mode"] == "lane":
-        if args.expected_latest != plan["latest_id"]:
-            raise ValueError("MCP record changed during lane preflight")
         name = "run_terminal_lane.py"
         key = "LANE_PLAN"
         expected = (LANE_NAMES[args.lane], args.reset_lane is not None,
@@ -271,6 +302,12 @@ def submit(args):
     if source.count(marker) != 1:
         raise ValueError("entry has no unique plan guard")
     source = source.replace(marker, f"{key} = {expected!r}")
+    guard = Path(__file__).with_name("rotation_guard.py").read_text("utf8")
+    marker = "from rotation_guard import arm_benchmark, capture_rotation, rotation_receipt"
+    if source.count(marker) != 1 or source.count("BENCHMARK_PLAN = None") != 1:
+        raise ValueError("entry missing four-slot guard")
+    source = source.replace(marker, guard)
+    source = source.replace("BENCHMARK_PLAN = None", f"BENCHMARK_PLAN = {plan!r}")
     source = monitored_entry(source, args.cli)
     compile(source, name, "exec")
     # The host reads the entire file synchronously before returning the run ID.
@@ -279,6 +316,8 @@ def submit(args):
         task.write_text(source, encoding="utf8")
         if idle(args) != plan["pid"]:
             raise ValueError("MCP instance changed before submission")
+        if fingerprint((plan["pid"], plan["latest_id"], local_plan(args))) != plan["plan_id"]:
+            raise ValueError("rotation plan changed immediately before submission")
         response = mcp(
             args, "run-task", str(task),
             "--expected-pid", str(plan["pid"]), "--expected-latest", plan["latest_id"],
@@ -388,6 +427,7 @@ def review(root, ids, baseline=None, threshold=DEFAULT_ROLLBACK_SECONDS, *, diag
         if diagnostic and rid != baseline:
             data["diagnostic"] = True
         problems = reasons(data)
+        data["rotation_verified"] = False
         if data["diagnostic"] and rid == baseline:
             problems.append("diagnostic baseline")
         if not data["diagnostic"]:
@@ -414,8 +454,13 @@ def review(root, ids, baseline=None, threshold=DEFAULT_ROLLBACK_SECONDS, *, diag
     if failures:
         return report
     for run in runs:
-        run["source_id"] = source_id(run)
+        run["source_id"] = source_id(run) if rotation_verified(run) else None
+        run["rotation_verified"] = bool(run["source_id"])
     report["unverified_source_ids"] = [r["run_id"] for r in runs if not r["source_id"]]
+    if report["unverified_source_ids"]:
+        report["accepted"] = False
+        for rid in report["unverified_source_ids"]:
+            failures[rid] = ["unverified rotation"]
     samples = [r for r in runs if r["run_id"] != baseline and not r["diagnostic"]]
     if not samples:
         report["recommendation"] = "diagnostic_only"
@@ -431,7 +476,7 @@ def review(root, ids, baseline=None, threshold=DEFAULT_ROLLBACK_SECONDS, *, diag
         rollback_ids = set(report["rollback_ids"])
     groups = []
     inspect_ids = set(report["inspect_ids"])
-    legacy = all(run["sources"] is None for run in runs if not run["diagnostic"])
+    legacy = False
     for group, members in group_sources(samples, legacy=legacy):
         times = [run["hud_seconds"] for run in members]
         group["hud"] = {
@@ -444,7 +489,11 @@ def review(root, ids, baseline=None, threshold=DEFAULT_ROLLBACK_SECONDS, *, diag
             group["recommendation"] = _group_recommendation(group, runs[0], inspect_ids, legacy)
         groups.append(group)
     report["source_groups"] = groups
-    if len(groups) == 1:
+    if not report["accepted"]:
+        report["recommendation"] = "inspect"
+        for group in groups:
+            group["recommendation"] = "inspect"
+    elif len(groups) == 1:
         report["hud"] = groups[0]["hud"]
         if baseline:
             report["recommendation"] = groups[0]["recommendation"]
@@ -517,7 +566,7 @@ def resume(args):
         row = read_run(args.project / "logs/mcp" / rid, audit["runs"][0])
         if row["lane"] != LANE_NAMES[args.lane]:
             raise ValueError("wrong lane receipt")
-        accepted = row["lane_sec"] is not None
+        accepted = row["lane_sec"] is not None and row["rotation_verified"]
         return {**row, "idle": True, "pid": pid, "accepted": accepted,
                 "focus": focus}, 0 if accepted else 4
     if result.get("status") != "succeeded":
@@ -616,7 +665,14 @@ def main(argv=None):
     lane.add_argument("--lane", action=SingleLane, required=True, choices=LANE_NAMES)
     lane.add_argument("--reset-lane", action=SingleLane, choices=LANE_NAMES,
                       help="reset only this lane with explicit authorization")
+    plan.add_argument("--upper-roster", nargs=4, metavar="CHAR")
+    plan.add_argument("--lower-roster", nargs=4, metavar="CHAR")
+    lane.add_argument("--roster", nargs=4, metavar="CHAR")
+    plan.add_argument("--upper-version")
+    plan.add_argument("--lower-version")
+    lane.add_argument("--roster-version")
     for command in (plan, lane):
+        command.add_argument("--expected-plan", help="plan_id from the confirmed preflight")
         command.add_argument("--execute", action="store_true")
         command.add_argument("--expected-latest", help="last record from preflight or .")
         command.add_argument("--expected-pid", type=int, help="reject a changed MCP instance")

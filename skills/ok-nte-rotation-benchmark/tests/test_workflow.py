@@ -59,6 +59,146 @@ class Workflow(unittest.TestCase):
             "capture_ready": True, "pid": 4, "cached": False, "submitted": False,
         }
 
+    def test_team2_handoff_rejects_new_binding_and_same_name_code_change(self):
+        from rotation_fixture import install_fixture
+
+        args = self.args
+        db = install_fixture(self.root)
+        args.upper, args.station = 2, 11
+        cfg = self.root / "configs/TracklessRealmTask.json"
+        key = "预设队伍2战斗轴"
+        cfg.write_text(json.dumps({key: "A"}))
+        self.ready["latest_run"] = None
+        submitted = []
+
+        def fake(_, op, *options):
+            if op == "run-task":
+                submitted.append(Path(options[0]).read_text("utf8"))
+                return {"run_id": "abc"}
+            return self.ready
+
+        with patch.object(wf, "mcp", side_effect=fake):
+            check = wf.submit(args)
+            args.execute = True
+            args.expected_pid, args.expected_latest = check["pid"], check["latest_id"]
+            args.expected_plan = check.get("plan_id")
+            cfg.write_text(json.dumps({key: "创生队 零九伊娜自动轴"}))
+            with self.assertRaises(ValueError):
+                wf.submit(args)
+            cfg.write_text(json.dumps({key: "A"}))
+            source = self.db.parent / "external_chars/team/h.py"
+            original = source.read_bytes()
+            source.write_bytes(original.replace(b"return 1", b"return 2"))
+            with self.assertRaises(ValueError):
+                wf.submit(args)
+            source.write_bytes(original)
+            for changes in ({"station": 10}, {"upper": 3}, {"mode": "full", "lower": 3},
+                            {"expected_plan": None}, {"expected_pid": None},
+                            {"expected_latest": None}):
+                with patch.dict(vars(args), changes), self.assertRaises(ValueError):
+                    wf.submit(args)
+            db["team_presets"][0]["slots"][2]["impl_id"] = "external:team/i"
+            self.db.write_text(json.dumps(db))
+            with self.assertRaises(ValueError):
+                wf.submit(args)
+            self.assertFalse(submitted)
+            install_fixture(self.root)
+            self.assertTrue(wf.submit(args)["submitted"])
+            self.assertEqual(len(submitted), 1)
+            self.assertIn("external:team/h", submitted[0])
+
+    def test_lower_rotation_changes_only_block_full_handoff(self):
+        self.setup_plan()
+        args = self.args
+        args.station, args.upper, args.lower = 11, 2, 3
+        cfg = self.root / "configs/TracklessRealmTask.json"
+        cfg.write_text(json.dumps({"预设队伍2战斗轴": "A", "预设队伍3战斗轴": "B"}))
+        lower = self.db.parent / "external_chars/team/a.py"
+        before = lower.read_bytes()
+        submitted = []
+
+        def fake(_, op, *options):
+            if op == "run-task":
+                submitted.append(op)
+                return {"run_id": "abc"}
+            return self.ready
+
+        with patch.object(wf, "mcp", side_effect=fake):
+            args.mode = "full"
+            self.confirm()
+            lower.write_bytes(before + b"\n")
+            with self.assertRaisesRegex(ValueError, "changed preflight"):
+                wf.submit(args)
+            self.assertFalse(submitted)
+            args.mode = "upper"
+            self.confirm()
+            lower.write_bytes(before)
+            self.assertEqual(list(wf.submit(args)["teams"]), ["上行线"])
+            self.assertEqual(submitted, ["run-task"])
+
+    def test_unbound_auto_default_and_missing_evidence(self):
+        self.setup_plan()
+        args = self.args
+        args.upper, args.station = 2, 11
+        plan = wf.local_plan(args)
+        self.assertFalse(plan["selections"]["上行线"]["overrides"])
+        args.upper_version = "1.0.0"
+        with self.assertRaisesRegex(ValueError, "non-default"):
+            wf.local_plan(args)
+        db = json.loads(self.db.read_bytes())
+        db["auto_match_team"] = True
+        db["team_presets"][0]["slots"].reverse()
+        self.db.write_text(json.dumps(db))
+        auto = wf.local_plan(args)
+        self.assertEqual([r["char_id"] for r in auto["teams"]["上行线"]], list("ZJHN"))
+        self.assertEqual(len(auto["selections"]["上行线"]["overrides"]), 4)
+        args.upper_version = "1.0.1"
+        with self.assertRaises(ValueError):
+            wf.local_plan(args)
+        args.upper_version = None
+        for target in (None, list("ZJNN"), list("ZJ#N")):
+            with patch.dict(vars(args), upper_roster=target), self.assertRaises(ValueError):
+                wf.local_plan(args)
+        (self.db.parent / "features/H.png").unlink()
+        with self.assertRaisesRegex(ValueError, "portrait"):
+            wf.local_plan(args)
+
+    def test_explicit_binding_needs_targets_for_empty_character_ids(self):
+        self.setup_plan()
+        args = self.args
+        args.station, args.upper = 11, 2
+        db = json.loads(self.db.read_bytes())
+        for slot in db["team_presets"][0]["slots"]:
+            slot["char_id"] = ""
+        self.db.write_text(json.dumps(db))
+        cfg = self.root / "configs/TracklessRealmTask.json"
+        cfg.write_text(json.dumps({"预设队伍2战斗轴": "A"}))
+        self.assertEqual(len(wf.local_plan(args)["teams"]["上行线"]), 4)
+        args.upper_roster = None
+        with self.assertRaises(ValueError):
+            wf.local_plan(args)
+
+    def test_unverified_half_score_is_not_accepted(self):
+        for rows in (None, [], self.sources("1.0.0")[:3]):
+            with self.subTest(rows=rows):
+                self.run_data(sources=rows)
+                self.assertFalse(wf.review(self.root, ["one"])["accepted"])
+
+    def setup_plan(self):
+        from rotation_fixture import install_fixture
+
+        install_fixture(self.root)
+        self.ready["latest_run"] = None
+        self.args.upper_roster = list("ZJHN")
+
+    def confirm(self):
+        self.args.execute = False
+        check = wf.submit(self.args)
+        self.args.expected_latest = check["latest_id"]
+        self.args.expected_pid = check["pid"]
+        self.args.expected_plan = check["plan_id"]
+        self.args.execute = True
+
     def test_three_lanes_block_half_submission_before_mcp(self):
         path = self.root / "ok_import/trackless_realm/trackless_realm.py"
         path.parent.mkdir(parents=True)
@@ -273,7 +413,16 @@ class Workflow(unittest.TestCase):
             "hud_sample_count": 30,
             "loaded_chars": [[x, "rotation"] for x in "ABCD"],
         }
+        from rotation_guard import rotation_id
+
         data.update(overrides)
+        default = self.sources("1.0.0", "b" if name == "base" else "a")
+        if data["mode"] == "full":
+            default += self.sources("1.0.0")
+        data.setdefault("sources", default)
+        for i, row in enumerate(data["sources"] or []):
+            row.update(char_id=str(i), impl_id="external:team/" + str(i))
+        data["rotation_id"] = rotation_id(data, data["sources"])
         record = {"run_id": name, "state": "succeeded", "result": data}
         (folder / "status.json").write_text(json.dumps(record))
         (folder / "run.log").write_text(
@@ -422,7 +571,7 @@ class Workflow(unittest.TestCase):
             task.run()
 
     def test_long_result_survives_host_limit_and_rejects_wrong_evidence(self):
-        folder = self.run_data(sources=[{"class": "A", "sha256": "a" * 64}] * 30)
+        folder = self.run_data(padding="x" * 3000)
         record = json.loads((folder / "status.json").read_bytes())
         (self.root / "mcp_focus.py").write_text(
             "from contextlib import nullcontext\ndef monitor(task): return nullcontext()"
@@ -671,6 +820,7 @@ class Workflow(unittest.TestCase):
             run.assert_called_once()
 
     def test_new_terminal_record_blocks_reused_handoff(self):
+        self.setup_plan()
         self.args.execute = True
         self.args.expected_latest = "old"
         current = dict(self.ready, latest_run={"run_id": "new", "status": "succeeded"})
@@ -752,7 +902,7 @@ class Workflow(unittest.TestCase):
         for name in ("a", "b"):
             self.run_data(name, mode="full", status="station_cleared", lower_team=2,
                           upper=half, lower=dict(half, hud_first="08:56", hud_last="08:00"),
-                          sources=self.sources("upper") + self.sources("lower", name))
+                          sources=self.sources("1.0.0") + self.sources("2.0.0", name))
         review = wf.review(self.root, ["a", "b"])
         self.assertEqual(len(review["source_groups"]), 2)
         dest = self.root / "report"
@@ -786,13 +936,13 @@ class Workflow(unittest.TestCase):
         self.assertTrue(data["accepted"])
 
     def test_source_repeat_cannot_be_recommended_as_new_candidate(self):
-        self.run_data("base", sources=self.sources("1"))
-        self.run_data("first", hud_last="09:06", sources=self.sources("1"))
-        self.run_data("second", hud_last="09:08", sources=self.sources("1"))
+        self.run_data("base", sources=self.sources("1.0.0"))
+        self.run_data("first", hud_last="09:06", sources=self.sources("1.0.0"))
+        self.run_data("second", hud_last="09:08", sources=self.sources("1.0.0"))
         self.assertEqual(wf.review(self.root, ["first", "second"], "base")["recommendation"],
                          "same_source")
-        self.run_data("first")
-        self.run_data("second")
+        self.run_data("first", sources=None)
+        self.run_data("second", sources=None)
         result = wf.review(self.root, ["first", "second"], "base")
         self.assertNotIn("hud", result)
         self.assertEqual([g["recommendation"] for g in result["source_groups"]],
@@ -900,6 +1050,7 @@ class Workflow(unittest.TestCase):
         self.assertFalse(wf.review(self.root, ["one"])["accepted"])
 
     def test_missing_permission_report_blocks_execute(self):
+        self.setup_plan()
         self.args.execute = True
         ready = self.ready.copy()
         del ready["input_permissions"]
@@ -909,6 +1060,7 @@ class Workflow(unittest.TestCase):
             self.assertEqual(call.call_count, 1)
 
     def test_preflight_only_and_guards(self):
+        self.setup_plan()
         with patch.object(wf, "mcp", return_value=self.ready) as call:
             self.assertFalse(wf.submit(self.args)["submitted"])
             self.assertNotIn("run-task", [c.args[1] for c in call.call_args_list])
@@ -930,6 +1082,7 @@ class Workflow(unittest.TestCase):
             wf.submit(self.args)
 
     def test_lost_submission_response_never_retries(self):
+        self.setup_plan()
         sent = []
 
         def call(args, op, *options):
@@ -941,6 +1094,7 @@ class Workflow(unittest.TestCase):
 
         self.args.execute = True
         with patch.object(wf, "mcp", side_effect=call), self.assertRaises(ValueError):
+            self.confirm()
             wf.submit(self.args)
         self.assertEqual(len(sent), 1)
         self.assertIn("EXPECTED_PRESETS = (12, 6, None)", sent[0])
@@ -969,6 +1123,7 @@ class Workflow(unittest.TestCase):
             wf.resume(self.args)
 
     def test_capture_guard(self):
+        self.setup_plan()
         for change in (dict(cached=True), dict(pid=9), dict(capture_ready=False)):
             with self.subTest(change=change), patch.object(
                 wf, "mcp", side_effect=[self.ready, self.ready, dict(self.ready, **change)]
@@ -1004,6 +1159,7 @@ print(json.dumps(dict(pid=42, started=True, submitted=False, idle=True, state="i
         self.assertFalse(data["submitted"])
 
     def test_cli_round_trip(self):
+        self.setup_plan()
         self.run_data()
         cli = self.root / "fake_cli.py"
         cli.write_text(
@@ -1023,15 +1179,21 @@ elif operation == "wait":
     assert sys.argv[4] == "one"
     print(json.dumps({"run_id":"one","status":"succeeded"}))
 else:
-    assert operation in ("assert-idle", "preflight")
-    print(json.dumps({"connection":{"pid":42},"idle":True,
+    assert operation in ("assert-idle", "preflight", "warmup")
+    print(json.dumps({"connection":{"pid":42},"idle":True,"latest_run":None,
+                      "pid":42, "capture_ready":True, "cached":False, "submitted":False,
                       "input_permissions":{"ready":True},
                       "ready_for_baseline":True,"mcp_reachable":True}))
 """,
             encoding="utf8",
         )
         options = ["--project", str(self.root), "--cli", str(cli)]
-        submit = ["submit", "--mode", "upper", "--station", "12", "--upper", "6", "--execute"]
+        submit = ["submit", "--mode", "upper", "--station", "12", "--upper", "6",
+                  "--upper-roster", *"ZJHN"]
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(wf.main(options + submit), 0)
+        submit.extend(["--execute", "--expected-pid", "42", "--expected-latest", ".",
+                       "--expected-plan", json.loads(out.getvalue())["plan_id"]])
         with redirect_stdout(io.StringIO()) as out:
             self.assertEqual(wf.main(options + submit), 0)
         job = json.loads(out.getvalue())

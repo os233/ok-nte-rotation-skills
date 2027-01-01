@@ -6,6 +6,7 @@ import math
 import re
 from statistics import median
 
+from rotation_guard import rotation_verified
 from summarize_benchmark import (
     compare,
     group_sources,
@@ -186,7 +187,8 @@ def metrics(data, path):
 
     row = timeline(path, upper_only=data["mode"] == "upper")
     row["sources"] = data["sources"]
-    row["source_id"] = source_id(data)
+    row["source_id"] = source_id(data) if rotation_verified(data) else None
+    row["rotation_verified"] = bool(row["source_id"])
     halves = data.get("halves", {"upper": data})
     for side, half in halves.items():
         row[side + "_entry_s"] = half.get("entry_sec")

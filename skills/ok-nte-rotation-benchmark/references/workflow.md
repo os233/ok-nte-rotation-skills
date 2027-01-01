@@ -24,25 +24,25 @@ $flow = Join-Path $SkillRoot 'scripts/workflow.py'
 
 ```powershell
 $online = @($flow, '--project', $ProjectRoot, '--cli', $McpCli)
-$one = @('lane', '--lane', 'middle')
+$one = @('lane', '--lane', 'middle', '--roster', '零', '九原', '浔', '娜娜莉')
 $check = & $ProjectPython @online @one | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $check.state -ne 'ready' -or $check.submitted -ne $false -or !$check.pid -or !$check.latest_id) {
+if ($LASTEXITCODE -ne 0 -or $check.state -ne 'ready' -or $check.submitted -ne $false -or !$check.pid -or !$check.latest_id -or !$check.plan_id) {
     throw '预检未通过，请核对窗口和服务'
 }
 $check
 ```
 
-3. 已有任何成绩（含超时）默认保留。仅在获准清除中行旧成绩并重测时，先把 `$one` 换成 `@('lane','--lane','middle','--reset-lane','middle')` 再预检。禁止从“测轴”自动推断重置授权。预检只查进程、权限、插件和截图，实战入口才会核对目标、队伍和成绩。确认 PID、最新 ID、目标行及重置选项与原计划相符。只向唯一提交人交付核准的参数。下方命令会提交挑战，确认本轮已获授权后仅执行一次。
+3. 已有任何成绩（含超时）默认保留。仅在获准清除中行旧成绩并重测时，先给上述数组追加 `$one += @('--reset-lane','middle')` 再预检。禁止从“测轴”自动推断重置授权。将 --roster 后的示例换成该行实际槽序。预检核对本地角色、特征、实现和服务，重置前须连续两帧逐槽唯一匹配，缺证保留成绩。确认 PID、最新 ID、目标行及重置选项与原计划相符。只向唯一提交人交付核准的参数。下方命令会提交挑战，确认本轮已获授权后仅执行一次。
 
 ```powershell
-$job = & $ProjectPython @online @one --execute --expected-pid $check.pid --expected-latest $check.latest_id | ConvertFrom-Json
+$job = & $ProjectPython @online @one --execute --expected-pid $check.pid --expected-latest $check.latest_id --expected-plan $check.plan_id | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or !$job.submitted -or !$job.run_id) { throw '核对原回执，禁止重投' }
 $job.run_id
 & $ProjectPython @online resume $job.run_id --lane $job.lane
 ```
 
 4. 重置时必须两次读到同一目标行确认框和左右按钮。只有该行清空且另外两路成绩不变才开战。丢失回执先 recover，不重投。已清空后中断须复核游戏状态，不重复重置。多局测同一路时每次都核对授权次数、最新记录与剩余额度。
-5. `accepted` 表示本局取得目标行的有效测量，`qualified` 表示通关用时小于 150 秒。其他行未通关不影响本局验收。用 `lane_sec` 比较游戏用时，另列 `combat_calls_sec`、`wall_sec`、声音动作与实际角色来源。`preserved` 不计入样本。续查退出码 3 只继续等待，4 表示没有取得有效样本。用 `terminal` 可离线复盘多个 ID。其他行发生变化、载入错误行、没有清空证据却重复使用旧成绩均中止验收。
+5. `accepted` 表示本局取得目标行成绩且 rotation_verified 为真，`qualified` 表示通关用时小于 150 秒。其他行未通关不影响本局验收。旧记录或错误证据标未验证，仍可用 `lane_sec` 比较游戏用时，另列 `combat_calls_sec`、`wall_sec`、声音动作与实际角色来源。`preserved` 不计入样本。续查退出码 3 只继续等待，4 表示没有取得有效样本。用 `terminal` 可离线复盘多个 ID。其他行发生变化、载入错误行、没有清空证据却重复使用旧成绩均中止验收。
 
 ## 三路终点站
 
@@ -118,20 +118,27 @@ if ($LASTEXITCODE -ne 0) { throw 'Input preflight failed' }
 
 ```powershell
 $online = @($flow, '--project', $ProjectRoot, '--cli', $McpCli)
-$plan = @('submit', '--mode', 'upper', '--station', '11', '--upper', '6')
+$plan = @('submit', '--mode', 'upper', '--station', '11', '--upper', '6', '--upper-roster', '角色一', '角色二', '角色三', '角色四')
 $check = & $ProjectPython @online @plan | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $check.state -ne 'ready' -or $check.submitted -ne $false -or !$check.pid -or !$check.latest_id) {
+if ($LASTEXITCODE -ne 0 -or $check.state -ne 'ready' -or $check.submitted -ne $false -or !$check.pid -or !$check.latest_id -or !$check.plan_id) {
     throw '预检未通过，请核对窗口和服务'
 }
 $check
 ```
+
+将示例名换为角色中心的唯一名称或 ID，按 HUD 槽序填写。全站另传 --lower-roster 和下行四人。显式绑定的四个角色 ID 齐全时可以省略该行名单。未绑定、工坊空角色槽和终点站必须提供名单。示例只描述已核实的目标，不能由编号推断阵容。
+
+    $plan = @('submit','--mode','upper','--station','11','--upper','2',
+              '--upper-roster','零','九原','浔','娜娜莉','--upper-version','1.0.0')
+
+此例要求服务已按第 11 站上行预设 2 启动。核对 teams 中的 ZeroUpper11、JiuyuanUpper11、HotoriUpper11、NanallyUpper11 和每槽 SHA-256。按需用 --upper-version、--lower-version 或单路 --roster-version 指定版本，要求四槽均有对应版本与显式或自动匹配实现。未指定时允许可核实的角色默认实现。缺少角色特征、源码、唯一实现类或指定版本证据时停止。核对 selections 中绑定和覆盖项，勿将默认轴计作指定版本。
 
 核对回执中的站号、预设、PID、`latest_id` 和目标窗口。没有上次记录时 `latest_id` 返回点号，原样传入。预检读取本地配置并核对服务在线、空闲及 PID 一致性，无法看到进程内全部设置。全站将 `$plan` 换为 `@('submit','--mode','full','--station','11','--upper','3','--lower','2')`。单上行补下行阵容时也要传对应的 `--lower`。
 
 确认允许本轮输入后单独执行一次。脚本复查空闲，只提交一次临时任务。任务在游戏操作前核对服务实际站号、两队预设、`ALLOW_LEAVE_STATION=0` 和单上行 `EXIT_AFTER_UPPER=1`。参数不会改写服务环境或启动服务。
 
 ```powershell
-$job = & $ProjectPython @online @plan --execute --expected-pid $check.pid --expected-latest $check.latest_id | ConvertFrom-Json
+$job = & $ProjectPython @online @plan --execute --expected-pid $check.pid --expected-latest $check.latest_id --expected-plan $check.plan_id | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or !$job.submitted -or !$job.run_id) { throw '核查 MCP 记录，禁止重投' }
 $run = $job.run_id
 $run
@@ -175,16 +182,16 @@ $online = @($flow, '--project', $ProjectRoot, '--cli', $McpCli)
 
 ## 单次委派和诊断复盘
 
-预检不带 `--execute`。从返回的 `pid` 和 `latest_id` 生成一次性委派参数，空记录用点号。沿用本次确认的站点和上下行参数。下面的数组由执行者使用一次，父 Agent 不再执行。
+预检不带 `--execute`。从返回的 plan_id、pid 和 latest_id 生成一次性委派参数，空记录用点号。沿用本次确认的站点和上下行参数。下面的数组由执行者使用一次，父 Agent 不再执行。
 
 ```powershell
-$job = @('submit','--mode','upper','--station','11','--upper','6')
+$job = @('submit','--mode','upper','--station','11','--upper','6','--upper-roster','角色一','角色二','角色三','角色四')
 $ready = & $ProjectPython $flow --project $ProjectRoot --cli $McpCli @job | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $ready.state -ne 'ready' -or $ready.submitted -ne $false -or !$ready.pid -or !$ready.latest_id) { throw 'Preflight failed' }
-$once = $job + @('--expected-pid', $ready.pid, '--expected-latest', $ready.latest_id, '--execute')
+if ($LASTEXITCODE -ne 0 -or $ready.state -ne 'ready' -or $ready.submitted -ne $false -or !$ready.pid -or !$ready.latest_id -or !$ready.plan_id) { throw 'Preflight failed' }
+$once = $job + @('--expected-pid', $ready.pid, '--expected-latest', $ready.latest_id, '--expected-plan', $ready.plan_id, '--execute')
 ```
 
-实例变化或已有新记录时，回到 guide 核查。两项检查不能代替唯一提交人，也不能保证并发互斥。收到 ID 后用 `resume ID`，不靠轮询日志末行判断完成。状态仍在运行即使已经有退站文字也要等终态，最后核对站台和恢复状态。
+实例、站点、行线、绑定或实现变化，或已有新记录时，回到 guide 核查。预检保护不能代替唯一提交人，也不能保证并发互斥。收到 ID 后用 `resume ID`，不靠轮询日志末行判断完成。状态仍在运行即使已经有退站文字也要等终态，最后核对站台和恢复状态。
 
 对临时屏蔽技能、强制触发分支或改变采样条件的实验单独运行 `review ID --diagnostic`。脚本也会识别 `BENCH_DIAGNOSTIC=True` 和历史的 `BENCH6 diagnostic mask Q`。没有标记时由 Agent 主动指定。诊断局仍检查成功、退站和证据，排除于速度统计和回退投票之外，不能用作比较基线。`accepted` 表示证据通过校验，不代表提速或可以发布。单场授权在完成一场后结束，即使建议重复也不自动重跑。
 

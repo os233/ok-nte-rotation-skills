@@ -3,6 +3,7 @@
 import json
 import re
 
+from rotation_guard import rotation_verified
 from summarize_benchmark import parse_result, read_result, seconds
 
 LANES = ("上行线", "中行线", "下行线")
@@ -53,10 +54,10 @@ def rotation_evidence(result):
     rows = []
     sources = result.get("sources", [])
     if not isinstance(sources, list) or len(sources) > 4:
-        raise ValueError("invalid rotation roster")
+        return []
     for item in sources:
         if not isinstance(item, dict):
-            raise ValueError("invalid rotation metadata")
+            return []
         row = {}
         for key, pattern in (("class", r"\w{1,100}"), ("version", r"v?\d+(\.\d+){1,3}"),
                              ("sha256", r"[0-9a-f]{64}")):
@@ -163,6 +164,8 @@ def read_run(directory, audit):
         "lane": target, "lane_sec": lane_sec, "outcome": outcome, "cleared": cleared,
         "sound_actions": result.get("sound_actions") if lane_sec is not None else None,
         "sources": rotation_evidence(result) if lane_sec is not None else [],
+        "rotation_verified": (lane_sec is not None and result.get("station") == 12
+                              and rotation_verified(result)),
         "qualified": lane_sec < 150 if lane_sec is not None else None,
         "before": before, "after": after, "changed": changed if after else None, "loaded": loaded,
         "remaining_sec": {
@@ -184,7 +187,7 @@ def review(args, audit):
     inspect = [
         row["run_id"] for row in rows
         if row["state"] != "succeeded" or row["verify_supply"]
-        or (row["lane_sec"] is None if row["lane"] else row["pending"])
+        or (not row["rotation_verified"] if row["lane"] else row["pending"])
     ]
     return {
         "scope": "local", "submitted": False, "runs": rows, "inspect_ids": inspect,

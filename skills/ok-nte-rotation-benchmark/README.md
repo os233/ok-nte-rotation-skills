@@ -46,4 +46,4 @@ python -B scripts/workflow.py --project $ProjectRoot history $base $run --vs-fir
 
 `start --check-only` 检查启动权限。`start` 可能启动服务，`lane` 和 `submit` 不带 `--execute` 时仍会检查在线实例并预热截图。以上都属于实机流程。每轮只交给一人提交一次，保存 ID，超时按[原 ID 续查](references/workflow.md#2-按-id-续查)。确认终态、空闲和画面后再[收尾](references/workflow.md#焦点监测与收尾)。
 
-旧版 `run-task` 入口与双半场环境变量见 [SKILL.md](SKILL.md#3-提权与预检)。同一轮不要再用旧命令提交。独立离线测试可在本技能目录运行 `python -B -m unittest discover -s tests -v`，模拟通过不能证明实际通关。
+严格测轴请用 [workflow.py 预检和单次提交](references/workflow.md#1-预检和单次提交)，带上原回执的 plan_id、pid、latest_id。请勿直接提交入口脚本。独立离线测试可在本技能目录运行 `python -B -m unittest discover -s tests -v`，模拟通过不能证明实际通关。

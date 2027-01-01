@@ -2,8 +2,9 @@
 
 import hashlib
 import json
-import sys
 from pathlib import Path
+
+from rotation_guard import arm_benchmark, capture_rotation, rotation_receipt
 
 from ok_import.trackless_realm.trackless_realm import (
     KEEP_SUPPLY,
@@ -16,6 +17,7 @@ from src.events import communicate
 from src.sound_trigger.SoundCombatContext import SoundCombatContext
 from src.tasks.NTEOneTimeTask import NTEOneTimeTask
 
+BENCHMARK_PLAN = None
 LANE_PLAN = None
 
 
@@ -37,29 +39,6 @@ class _CombatExecutorView:
 
     def __getattr__(self, name):
         return getattr(self.executor, name)
-
-
-def rotation_sources(loaded):
-    """Read installed source metadata after combat without importing character code."""
-    rows = []
-    for name, module in loaded:
-        source = getattr(sys.modules.get(module), "__file__", None)
-        row = {"class": name, "sha256": None, "version": None}
-        rows.append(row)
-        if not source:
-            continue
-        path = Path(source)
-        try:
-            row["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
-            manifest = path.with_name("team.json")
-            if manifest.is_file():
-                data = json.loads(manifest.read_bytes())
-                version = data.get("version") if isinstance(data, dict) else None
-                if isinstance(version, str) and len(version) <= 48:
-                    row["version"] = version
-        except (OSError, ValueError):
-            row["metadata_error"] = True
-    return rows
 
 
 class Task(TracklessRealmTask):
@@ -149,16 +128,26 @@ class Task(TracklessRealmTask):
             self._has_usable_fixed_slot(manager, characters)
         ):
             raise RuntimeError("Check character features or fixed rotation bindings")
+        return characters
 
     def _measure(self, before):
         lane = self._terminal_line
         if before[lane] is not None and not self._reset_requested:
             return {"status": "preserved", "times": before}
-        self._check_bindings()
+        characters = self._check_bindings()
+        ids = [row["char_id"] for row in self._benchmark_teams.get(lane, ())]
+        if (len(ids) != 4 or len(set(ids)) != 4
+                or not all(characters.get(key, {}).get("feature_ids") for key in ids)):
+            raise RuntimeError("Terminal lane missing target portrait features")
         sound = self._ensure_sound_ready()
         if (not self._prepare_terminal_line() or self._terminal_records() != before
                 or not self._terminal_selected() or not self._line_is_full(lane)):
             raise RuntimeError("Lane, lineup or records changed before challenge")
+        if before[lane] is not None:
+            if (not self._benchmark_portraits_match(CustomCharManager(), ids)
+                    or self._terminal_records() != before or not self._terminal_selected()):
+                raise RuntimeError("Missing four-slot lane evidence; preserving existing record")
+            arm_benchmark(self, BENCHMARK_PLAN)
         baseline = self._clear_one(before) if before[lane] is not None else before
         self._baseline = baseline
         after = self._challenge_terminal_line(lane, baseline, 0, 0)
@@ -167,7 +156,7 @@ class Task(TracklessRealmTask):
             raise RuntimeError("Challenge or lane settlement unconfirmed")
         return {
             "status": "measured", "times": after, "sound": sound, "sound_actions": self._actions,
-            "sources": rotation_sources(self._roster),
+            **rotation_receipt(self, BENCHMARK_PLAN),
         }
 
     def click_start_challenge(self):
@@ -186,6 +175,7 @@ class Task(TracklessRealmTask):
         self.log_info(f"TERMINAL loaded={self._loaded}")
 
     def combat_once(self, *args, **kwargs):
+        capture_rotation(self, self._target)
         executor = self.executor
         job = executor.current_job
         if (executor.paused and executor.current_task is self and job is not None
@@ -201,7 +191,6 @@ class Task(TracklessRealmTask):
             self._durations.append(self.clock.now() - start)
             self.log_info(f"SEASON_COMBAT={self._durations[-1]:.3f}")
             self._actions += self.sound_action_seq - seq
-            self._roster = [(type(c).__name__, type(c).__module__) for c in self.chars]
 
     def ensure_main(self, *args, **kwargs):
         return True
@@ -238,12 +227,13 @@ class Task(TracklessRealmTask):
             self._smart_enemies = {}
             self._smart_casualties = set()
             self._durations = []
-            self._roster = []
             NTEOneTimeTask.run(self)
             self.start_rounds()
             before = self._open_terminal()
             self.log_info(f"TERMINAL version={version} before={before}")
             self.log_info(f"TERMINAL target={lane} reset={reset}")
+            if before[lane] is None or reset:
+                arm_benchmark(self, BENCHMARK_PLAN)
             result = self._measure(before)
             self.log_info(f"TERMINAL after={result['times']}")
             return {**result, "mode": "lane", "lane": lane, "version": version, "station": 12}

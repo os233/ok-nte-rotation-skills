@@ -121,19 +121,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Input preflight failed' }
 
 ## 4. 执行测轴
 
-优先按[测轴和验轴操作](references/workflow.md)使用 `scripts/workflow.py`。`submit` 默认联机预检并预热截图，核对回执并获授权后带上 `--expected-pid`、`--expected-latest` 和 `--execute` 单次提交，保存 ID 并用 `resume` 续查。新入口包含第 3 步的客户端检查。每轮只选一种提交方式。
+按[测轴和验轴操作](references/workflow.md)使用 scripts/workflow.py。严格测轴需插件支持四槽核验。按实际槽序传入目标，核对预检返回的 teams、selections、版本及各文件 SHA-256。获授权后将原回执的 plan_id、pid、latest_id 分别传给 --expected-plan、--expected-pid、--expected-latest，加 --execute 提交一次。直接提交入口脚本缺少预检证据，会中止。保存 ID 并用 resume 续查。
 
-以下为兼容旧命令。单半场 A/B 迭代用以下命令。
-
-```powershell
-& $ProjectPython $McpCli --project $ProjectRoot run-task "$SkillRoot\scripts\run_upper_benchmark.py" --wait --timeout 900
-```
-
-全站双半场验收用以下命令。清站后应看到 `station_cleared`，日志中应有转场时输出的 `BENCH_UPPER_*` 和清站时输出的 `BENCH_LOWER_*`。
-
-```powershell
-& $ProjectPython $McpCli --project $ProjectRoot run-task "$SkillRoot\scripts\run_full_station_benchmark.py" --wait --timeout 1200
-```
+上行只验证上行实战槽。全站分别验证两行并检查 station_cleared、BENCH_UPPER_* 和 BENCH_LOWER_*。终点站沿用编队，已有成绩默认跳过。重置前目标槽位证据不足则保留成绩。复盘时检查 rotation_verified，旧记录缺少预检摘要时仅用于查看成绩。
 
 使用配套新版 MCP CLI。workflow 的 start 和 submit 预检会自动预热截图。服务已在线时也可独立执行 `& $ProjectPython $flow --project $ProjectRoot --cli $McpCli warmup`，无需改队或进入战斗。核实 PID、`capture_ready=true`、`cached=false` 和目标窗口。正式执行由 MCP 在 run-task 前复核新帧，最多尝试三次截图。失败查 guide 和窗口，不自动重投。
 
