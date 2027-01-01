@@ -1,17 +1,17 @@
 # ok-nte-open-team
 
-通过 [ok-use](https://github.com/ok-oldking/ok-use) 在当前可控的游戏窗口中打开《异环》/NTE 的大世界编队页，按编号选择预设队伍，并可按需点击启用。只使用可见 UI、截图与普通前台键鼠输入。
+“只打开编队”“预览 2 队”“启用 2 队”对应三种操作。**预览也会发送前台输入。** 仅在授权启用时加 `--enable`。这是大世界编队页，轨外之境的预设核对见[测轴指南](../ok-nte-rotation-benchmark/README.md)。
 
-本 Skill 收录于 [ok-nte-rotation-skills](https://github.com/os233/ok-nte-rotation-skills)。完整操作约定、路径与核验要求见 [SKILL.md](SKILL.md)，实现位于 [scripts/open_team.py](scripts/open_team.py)。
+在 `skills/ok-nte-open-team` 目录用 `python -B scripts/open_team.py --help` 离线查看参数。直接运行[脚本](scripts/open_team.py)会连接 [ok-use](https://github.com/ok-oldking/ok-use) 并操作窗口。先看[前置条件](#前置条件)和[操作约定](SKILL.md)。
 
 ## 三种模式
 
-`$OkUsePython` 指向已安装 `ok-use` 与 Pillow 的解释器，`<skill-dir>` 指向本 Skill 目录。按实际请求只执行其中一条：
+`$OkUsePython` 指向已安装 `ok-use` 与 Pillow 的解释器。获准并确认输入空闲后，按请求只执行一条。
 
 ```powershell
-& $OkUsePython "<skill-dir>/scripts/open_team.py"
-& $OkUsePython "<skill-dir>/scripts/open_team.py" --team 2
-& $OkUsePython "<skill-dir>/scripts/open_team.py" --team 2 --enable
+& $OkUsePython scripts/open_team.py
+& $OkUsePython scripts/open_team.py --team 2
+& $OkUsePython scripts/open_team.py --team 2 --enable
 ```
 
 | 模式 | 参数 | 行为 |
@@ -47,7 +47,7 @@
 在仓库根目录执行：
 
 ```powershell
-python -m unittest discover -s skills/ok-nte-open-team/tests -v
+python -B -m unittest discover -s skills/ok-nte-open-team/tests -v
 ```
 
 单测使用 mock，不连接 `ok-use` 或游戏；通过仅表示脚本逻辑正确，不代表实机窗口操作已验证。

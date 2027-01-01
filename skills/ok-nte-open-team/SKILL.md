@@ -11,14 +11,14 @@ description: Use ok-use to open the in-game team (编队) screen in 异环/NTE, 
 
 ## 操作范围
 
-若与 MCP 共用窗口, 按 [ok-use-ok-mcp-orchestration](https://github.com/os233/ok-use-ok-mcp-orchestration) 串行交接。确认相关任务终态并通过 `assert-idle --check-mcp`（已知 ID 时加 `--run-id $run`）后才接管。排队、运行、停止中或状态未知时禁止输入和抢焦点。
+若与 MCP 共用窗口，按 [ok-use-ok-mcp-orchestration](https://github.com/os233/ok-use-ok-mcp-orchestration) 串行交接。确认相关任务终态并通过 `assert-idle --check-mcp`（已知 ID 时加 `--run-id $run`）后才接管。排队、运行、停止中或状态未知时禁止输入和抢焦点。
 
-只在用户授权的可控窗口上操作。确认当前是大世界或编队页，战斗、副本或其他菜单中先停止并报告，未经授权不得退出挑战。`$OkUsePython` 指向已安装 [ok-use](https://github.com/ok-oldking/ok-use) 与 Pillow 的解释器，替换 `<skill-dir>` 为 [ok-nte-rotation-skills](https://github.com/os233/ok-nte-rotation-skills) 中的 `skills/ok-nte-open-team` 目录或其安装目录。
+只在用户授权的可控窗口上操作。确认当前是大世界或编队页，战斗、副本或其他菜单中先停止并报告，未经授权不得退出挑战。`$OkUsePython` 指向已安装 [ok-use](https://github.com/ok-oldking/ok-use) 与 Pillow 的解释器。以下命令在 `skills/ok-nte-open-team` 或对应安装目录运行，均会操作前台。只看参数用 `python -B scripts/open_team.py --help`。
 
 ```powershell
-& $OkUsePython "<skill-dir>/scripts/open_team.py"
-& $OkUsePython "<skill-dir>/scripts/open_team.py" --team 2
-& $OkUsePython "<skill-dir>/scripts/open_team.py" --team 2 --enable
+& $OkUsePython scripts/open_team.py
+& $OkUsePython scripts/open_team.py --team 2
+& $OkUsePython scripts/open_team.py --team 2 --enable
 ```
 
 三条命令依次为仅打开、预览预设、选择并启用。只执行符合请求的一条。预设范围 1–6，启用会改变当前队伍。预览已生效的预设时看到“已启用”也正常。

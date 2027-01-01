@@ -5,24 +5,24 @@ description: 用于三路终点站单独测上行、中行或下行、预设检�
 
 # 轨外之境测轴与终点站复盘
 
-**先分清站型。** 新版限时第 12 站分三路独立结算，先用 [终点站预检与复盘](references/workflow.md#三路终点站) 的 `terminal-plan` 核对待打路线。`terminal` 只读原 ID，区分成绩、战斗调用、任务总耗时与补给余额差。下文的 `upper` 和 `full` 只用于已核实的双半场站点，旧第 12 站的双半场记录仍可用 history 查。三路实战走宿主轨外之境插件，未授权不重置、不兑换。
+**先分清站型。** 新版限时第 12 站分三路独立结算，先用 [终点站预检与复盘](references/workflow.md#三路终点站) 的 `terminal-plan` 核对待打路线。`terminal` 只读原 ID，区分成绩、战斗调用、任务总耗时与补给余额差。下文的 `upper` 和 `full` 只用于已核实的双半场站点，旧第 12 站的双半场记录仍可用 `history` 查。三路实战走宿主轨外之境插件，未授权不重置、不兑换。
 
 ## 终点站单路实战
 
-用户只测一路时，按[单路测轴](references/workflow.md#单路测轴)使用 `workflow.py lane --lane upper|middle|lower`。从限时路线图或终点站准备页进入，沿用该行现有四人和角色中心的绑定，只挑战一次。不要使用下面的双半场入口。已有成绩默认跳过，单路重置必须明确获准。入口不会改预设、买补给或补打其他行。续查按回执给出的 `resume ID --lane ...` 进行。
+用户只测一路时，按[单路测轴](references/workflow.md#单路测轴)使用 `lane`，`--lane` 只选 `upper`、`middle`、`lower` 中的一个。从限时路线图或终点站准备页进入，沿用该行现有四人和角色中心的绑定，只挑战一次。不要使用下面的双半场入口。已有成绩默认跳过，单路重置必须明确获准。入口不会改预设、买补给或补打其他行。续查按回执给出的 `resume ID --lane ...` 进行。
 
 ## 双半场测轴
 
 用 `run_upper_benchmark.py` 迭代上行轴，严格确认转入下行后默认退回站台。用 `run_full_station_benchmark.py` 连打上下行，确认清站后结束行程并复核回到站台。全站运行包含退站操作，启动前确认用户允许结束本轮行程。
 
-只读复盘按第 1 步设置路径后直接到第 5 步。安装、改队、提权和游戏输入须在用户授权范围内，仅通过可见 UI、截图、OCR 和普通键鼠交互。不要输出令牌、账号、本机路径或原始截图。
+只读复盘先按[记录类型选入口](README.md#已有记录怎么查)。双半场按第 1 步设置路径后直接到第 5 步。安装、改队、提权和游戏输入须在用户授权范围内，仅通过可见 UI、截图、OCR 和普通键鼠交互。不要输出令牌、账号、本机路径或原始截图。
 
 用户说“继续”“上次哪里慢”“按队伍迭代”时，先查[队伍经验库](../ok-nte-rotation-library/SKILL.md)。先分清历史参考、已安装版、候选父版和回退目标。若暂停实测，只读旧日志，不开服务。用户没有提供 ID 时按本机记录的站点、角色类、版本证据和时间核对，存在多个可能时列出候选。
 
 ## 从愿望选入口
 
-- “连站换站耗时”“NPC 寻路对比”用 `workflow.py --project . --cli <mcp_cli.py> itinerary ID1 ID2`。只读本机日志，见[连站复盘](references/history.md#连站数据与单站数据)。
-- “和上次比”“最近几局哪里慢”“只复盘”默认只读。已知站点和上下队时，用 `workflow.py --project . history --latest 2 --station 12 --upper 2 --lower 6`，按实际条件替换参数。需要趋势就取用户指定局数。已知 ID 时按旧到新传入，少于两局只报单局证据。详见[历次验轴与六轮案例](references/history.md)。
+- “连站换站耗时”“NPC 寻路对比”用 [`itinerary` 命令](references/history.md#连站数据与单站数据)。只读本机日志，需要可信的编排脚本。
+- “和上次比”“最近几局哪里慢”“只复盘”默认只读。查旧版第 12 站双半场时可用 `workflow.py --project . history --latest 2 --station 12 --upper 2 --lower 6`，按实际条件替换参数。需要趋势就取用户指定局数。已知 ID 时按旧到新传入，少于两局只报单局证据。详见[历次验轴与六轮案例](references/history.md)。
 - “按上次基线继续改，派 CodeBuddy 跑一局”先从已有证据核实队伍、包版本和可用次数。给出可证伪的预期及反例，修改前先复现。预检后仅委派一次。结束按 ID 执行 resume、核验可见结果与还原，随后用原始基线和本局 ID 做 history。首次执行没有命中目标分支时保留未覆盖项，不自动加跑。
 - “暂停任务，沉淀技能”只回放日志和做离线测试。对版本、额外实跑、提权、推送等未授权动作不作推断。已有明确范围无需反复确认。
 
@@ -36,9 +36,9 @@ description: 用于三路终点站单独测上行、中行或下行、预设检�
 
 ## 按场景检查依赖
 
-首次实测或环境变更时由 Agent 自动执行对应检查。用实际加载的技能路径，`$flow` 指向本技能的 `scripts/workflow.py`，`$cli` 指向 [MCP 编排技能](https://github.com/os233/ok-use-ok-mcp-orchestration) 的 `scripts/mcp_cli.py`。已有运行优先按 ID 续查。离线 `review` 和日志汇总只需 Python 3.12 标准库及日志。
+首次实测或环境变更时由 Agent 自动执行对应检查。用实际加载的技能路径，`$flow` 指向本技能的 `scripts/workflow.py`，`$McpCli` 指向 [MCP 编排技能](https://github.com/os233/ok-use-ok-mcp-orchestration) 的 `scripts/mcp_cli.py`。已有运行优先按 ID 续查。离线 `review` 和日志汇总只需 Python 3.12 标准库及日志。
 
-- 在 ok-nte 根目录用项目解释器执行 `.\.venv\Scripts\python.exe $flow --project . --cli $cli doctor live`，检查宿主关键文件、ok-script、psutil 和 CLI 路径。缺项先确认项目和解释器。按宿主安装说明恢复依赖，有匹配的 uv.lock 时用 `uv sync --locked`。缺编排技能时按其 README 安装完整目录，核对 CLI 支持 start。
+- 在 ok-nte 根目录用项目解释器执行 `.\.venv\Scripts\python.exe $flow --project . --cli $McpCli doctor live`，检查宿主关键文件、ok-script、psutil 和 CLI 路径。缺项先确认项目和解释器。按宿主安装说明恢复依赖，有匹配的 uv.lock 时用 `uv sync --locked`。缺编排技能时按其 README 安装完整目录，核对 CLI 支持 start。
 - 窗口交接还需可用的 [ok-use](https://github.com/ok-oldking/ok-use)。使用桌面脚本时用其独立解释器执行 `& $OkUsePython $flow --project . doctor desktop`，检查 ok-use 和 Pillow。新工具环境可用 `uv tool install --with Pillow ok-use`，再按上游说明配置服务。
 - 仅在本地 OCR 建档时用项目解释器执行 `.\.venv\Scripts\python.exe $flow --project . doctor ocr`。桌面和 OCR 检查只查当前解释器，项目参数可用当前目录。
 
@@ -50,7 +50,7 @@ description: 用于三路终点站单独测上行、中行或下行、预设检�
 
 通过工作流提交的长回执会在本轮目录保存 `benchmark.json`。复盘时和 `status.json`、`run.log` 一起保留。缺失、校验失败或旧记录遭截断时只复核原有证据，不重投。
 
-授权启动服务时按[启动与预检](references/workflow.md#显式启动测轴服务)使用 `workflow.py start`。终点站单路用 `start --mode lane --check-only` 先检查权限，不传双半场预设。双半场仅为新进程传入测轴环境。已有服务须核对原设置。单半场常驻自动战斗开启或全站固定队冲突时先处理配置。只读请求使用 guide 或 review。运行 ID 已存在时按 ID 续查。
+授权启动服务时按[启动与预检](references/workflow.md#显式启动测轴服务)使用 `workflow.py start`。终点站单路用 `start --mode lane --check-only` 先检查权限，不传双半场预设。双半场仅为新进程传入测轴环境。已有服务须核对原设置。单半场常驻自动战斗开启或全站固定队冲突时先处理配置。纯离线复盘用 review。仅需核对服务状态时用编排工具的 guide。运行 ID 已存在时按 ID 续查。
 
 新版工作流在单路、单半场和全站任务中自动监测焦点。游戏保持后台，`resume` 看 `focus`，离线用 `focus ID`。激活消息投递和实际前台切换分开报告。缺记录时标明未知。详见[焦点监测与收尾](references/workflow.md#焦点监测与收尾)。
 
@@ -81,7 +81,9 @@ description: 用于三路终点站单独测上行、中行或下行、预设检�
 
 ## 3. 提权与预检
 
-变量由 **MCP 服务进程** 读取，启动前在其环境中设置。只给已连接的 CLI 改变量不会生效。默认值如下。
+推荐用 `workflow.py start` 明确传入双半场的站号与上行预设，全站另传下行预设。它为新服务固定设置 `ALLOW_LEAVE_STATION=0` 和 `EXIT_AFTER_UPPER=1`，受保护的任务会核对对应设置。单路启动不传双半场参数。
+
+下表是旧版双半场脚本直接运行时的环境变量。**MCP 服务进程** 在其环境中读取设置，只改已连接的 CLI 终端不会生效。
 
 | 变量 | 默认（单半场 / 全站） | 范围 |
 | --- | ---: | --- |
@@ -93,7 +95,7 @@ description: 用于三路终点站单独测上行、中行或下行、预设检�
 | OK_NTE_BENCH_ALLOW_LEAVE_STATION | 0 | 仅允许 0 或 1，开跑前检查已有挑战 |
 | OK_NTE_BENCH_EXIT_AFTER_UPPER | 1 / 不适用 | 单半场确认进入下行线后，1 自动退回站台，0 停在下行线 |
 
-开跑前发现站内行线默认停止。退出可能丢失进度，只有用户明确授权该次退出后才能在服务启动前设置 `OK_NTE_BENCH_ALLOW_LEAVE_STATION=1`，完成后恢复。全站 CLI `--timeout` 至少覆盖 `COMBAT_TIMEOUT * 2 + 120` 秒，另留启动余量，调高战斗预算也要调高 CLI 上限。
+开跑前发现站内行线默认停止。退出可能丢失进度。仅旧版直接入口在用户明确授权该次退出后才可在服务启动前设置 `OK_NTE_BENCH_ALLOW_LEAVE_STATION=1`，完成后恢复。全站 CLI `--timeout` 至少覆盖 `COMBAT_TIMEOUT * 2 + 120` 秒，另留启动余量，调高战斗预算也要调高 CLI 上限。
 
 **单半场测轴前必须确认 GUI 常驻触发器 `AutoCombatTask` 已关闭。** 若原先启用，先临时关闭，验收结束且脱离战斗后再恢复。否则 MCP 独占任务退出后，触发器可能接管未结束的上行或下行战斗。
 
@@ -119,7 +121,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Input preflight failed' }
 
 ## 4. 执行测轴
 
-优先按[测轴和验轴操作](references/workflow.md)使用 `scripts/workflow.py`。`submit` 默认只预检，获授权后加 `--execute` 单次提交，保存 ID 并用 `resume` 续查。新入口包含第 3 步的客户端检查。每轮只选一种提交方式。
+优先按[测轴和验轴操作](references/workflow.md)使用 `scripts/workflow.py`。`submit` 默认联机预检并预热截图，核对回执并获授权后带上 `--expected-pid`、`--expected-latest` 和 `--execute` 单次提交，保存 ID 并用 `resume` 续查。新入口包含第 3 步的客户端检查。每轮只选一种提交方式。
 
 以下为兼容旧命令。单半场 A/B 迭代用以下命令。
 
@@ -133,9 +135,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Input preflight failed' }
 & $ProjectPython $McpCli --project $ProjectRoot run-task "$SkillRoot\scripts\run_full_station_benchmark.py" --wait --timeout 1200
 ```
 
-使用配套新版 MCP CLI。workflow 的 start 和 submit 预检会自动预热截图。服务已在线时也可独立执行 `workflow.py --project . --cli <mcp_cli.py> warmup`，无需改队或进入战斗。核实 PID、`capture_ready=true`、`cached=false` 和目标窗口。正式执行由 MCP 在 run-task 前复核新帧，最多尝试三次截图。失败查 guide 和窗口，不自动重投。
+使用配套新版 MCP CLI。workflow 的 start 和 submit 预检会自动预热截图。服务已在线时也可独立执行 `& $ProjectPython $flow --project $ProjectRoot --cli $McpCli warmup`，无需改队或进入战斗。核实 PID、`capture_ready=true`、`cached=false` 和目标窗口。正式执行由 MCP 在 run-task 前复核新帧，最多尝试三次截图。失败查 guide 和窗口，不自动重投。
 
-两种入口均调用插件 `ensure_route_panel`。1.0.2 在连续无交互且画面停滞时直接走传送恢复。按条件查询单上行历史加 `--mode upper`。入战前每轮先用 `handle_buff_popup()` 处理每日增益弹窗，再走向触发点。
+两种双半场入口均调用插件 `ensure_route_panel`。传送恢复条件按实际加载的插件版本核对。按条件查询单上行历史加 `--mode upper`。入战前每轮先用 `handle_buff_popup()` 处理每日增益弹窗，再走向触发点。
 
 命令行 MCP 可能未启动 GUI 使用的声音服务。脚本尊重全局声音开关，开启时通过项目启动事件初始化运行时并等待监听线程，失败会在进站前停止。声音测轴须同时确认 `BENCH_SOUND=listening` 和 `BENCH_SOUND_ACTIONS > 0`，后者是实际执行的声音动作数，不能证明触发极限闪避。复跑应保持声音设置和窗口状态一致。
 
@@ -158,7 +160,7 @@ $run = '替换为本轮ID'
 
 A/B 每轮只改一个变量，路由超时与爆发手法分版本验证。后台窗口用 `mouse_down(key="right")` 长按闪避时，mock 只能验证调用顺序和释放。高伤手法能否稳定触发，须在相同窗口状态下实机复测，对比 HUD 耗时。
 
-本轮同时调整两项后，路由过期从 2 次降至 0 次，兑现从 0 次升至 2 次，但 HUD 耗时从 228 秒增至 290 秒。两项改动对耗时的影响仍需分开验证。
+一次历史实验同时调整两项后，路由过期从 2 次降至 0 次，兑现从 0 次升至 2 次，但 HUD 耗时从 228 秒增至 290 秒。两项改动对耗时的影响仍需分开验证。
 
 将 `$run` 和 `$base` 分别设为本轮与基线的运行 ID。全站运行时，`summarize_benchmark.py` 自动输出 `upper` / `lower` 分半场统计。两轮都有完整双半场数据时，`--baseline` 还会分别列出 HUD 耗时、脚本墙钟和声音动作数的差值（本轮减基线）。
 
@@ -179,4 +181,4 @@ A/B 每轮只改一个变量，路由超时与爆发手法分版本验证。后�
 
 ## 6. 清理和还原
 
-即使失败也先核实终态、空闲和最终画面。只对本轮新启且独占的 MCP 执行 `workflow.py close --expected-pid PID --expected-latest ID`。核对启动和关闭权限一致，逐项确认受保护配置已恢复或未变化。除此之外，另行复核并还原本轮临时改动的环境变量、逐角色绑定、固定队伍、外置包和游戏编队。未授权退出挑战时保留现场并报告，不继续战斗或领奖。
+即使失败也先核实终态、空闲和最终画面。只对本轮新启且独占的 MCP 按[焦点监测与收尾](references/workflow.md#焦点监测与收尾)执行受保护的 `close`。核对启动和关闭权限一致，逐项确认受保护配置已恢复或未变化。除此之外，另行复核并还原本轮临时改动的环境变量、逐角色绑定、固定队伍、外置包和游戏编队。未授权退出挑战时保留现场并报告，不继续战斗或领奖。

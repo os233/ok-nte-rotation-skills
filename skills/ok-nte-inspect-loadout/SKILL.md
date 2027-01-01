@@ -9,7 +9,7 @@ description: 建立或检索异环角色档案、读取卡带词条、被动技�
 
 桌面采集或操作前由 Agent 自动用 ok-use 独立解释器检查所需模块。完整桌面环境用 `& $OkUsePython -c "import ok_use.client, PIL.Image"`。缺项先切换到已有工具环境。新环境可用 `uv tool install --with Pillow ok-use`，再按 [ok-use](https://github.com/ok-oldking/ok-use) 说明配置服务。未经授权不安装。检查通过后仍需确认窗口可控。
 
-仅基础截图时只检查 `import ok_use.client`，详情采集和图片复核使用 Pillow。纯图片复核只查 `PIL`。本地 OCR 建档改用项目解释器，运行测轴技能 `workflow.py --project . doctor ocr` 或检查 `cv2`、`numpy`、`onnxocr` 和 `openvino`。缺项按 ok-nte 锁文件恢复，已有匹配 uv.lock 时用 `uv sync --locked`。只查已保存档案无需 OCR 环境。
+仅基础截图时只检查 `import ok_use.client`，详情采集和图片复核使用 Pillow。纯图片复核只查 `PIL`，可将 `$OkUsePython` 指向装有 Pillow 的解释器。本地 OCR 建档改用项目解释器，运行测轴技能 `workflow.py --project . doctor ocr` 或检查 `cv2`、`numpy`、`onnxocr` 和 `openvino`。缺项按 ok-nte 锁文件恢复，已有匹配 uv.lock 时用 `uv sync --locked`。只查已保存档案无需 OCR 环境。
 
 ## 操作范围
 
@@ -25,19 +25,19 @@ description: 建立或检索异环角色档案、读取卡带词条、被动技�
 
 先确认游戏处于大世界、简中、1920×1080 客户区（16:9），窗口可见、未最小化且可控。若已在角色界面，加 `--already-open`。战斗、其他菜单或弹窗中停止。脚本无法判定初始页面。
 
-在本 Skill 目录运行。将 `$ProjectPython`、`$McpCli`、`$ProjectRoot` 分别指向宿主解释器、编排工具 mcp_cli.py 和 ok-nte 根目录，`$OkUsePython` 指向装有 ok-use 的解释器。
+以下命令在本技能目录运行。`$run` 指向仓库和技能目录之外的新采集目录，`$detailDir` 指向另一份仓外技能详情目录。将 `$ProjectPython`、`$McpCli`、`$ProjectRoot` 分别指向宿主解释器、编排工具 mcp_cli.py 和 ok-nte 根目录，`$OkUsePython` 指向装有 ok-use 的解释器。
 
 ```powershell
 & $ProjectPython $McpCli --project $ProjectRoot assert-idle --check-mcp
 if ($LASTEXITCODE -ne 0) { throw 'MCP idle check failed' }
-& $OkUsePython scripts/inspect_loadout.py --out ./loadout --slots 1,2,3,4 --tabs arc,drive,awakening
+& $OkUsePython scripts/inspect_loadout.py --out $run --slots 1,2,3,4 --tabs arc,drive,awakening
 ```
 
 必须确认无活跃 MCP 任务后才可截图和输入。排队、运行、停止中或状态未知时停止。采集期间保持独占前台，不并发启动 MCP 任务。结束后确认已回到大世界再交回输入。
 
 ## 参数与坐标
 
-- `--out` 必填，自动创建目录。用新目录避免覆盖同名文件或混入上轮截图。
+- `--out` 必填，实机采集时自动创建目录。用新目录避免覆盖同名文件或混入上轮截图。
 - `--window` 按标题子串匹配，默认 `异环`。多窗口用十进制 `--hwnd` 指定唯一句柄，优先于标题。
 - `--slots` 默认 `1,2,3,4`，`--tabs` 默认 `arc,drive`，均按传入顺序采集，逗号分隔且不重复。可加 `info`（信息）、`awakening`（觉醒）。
 - 默认按 `c` 打开角色界面，`--already-open` 跳过。默认结束或采集中途出错时尝试按 `Esc` 退出，`--keep-open` 保留页面。
@@ -55,11 +55,11 @@ if ($LASTEXITCODE -ne 0) { throw 'MCP idle check failed' }
 
 只问机制走[公开检索](../ok-nte-rotation-authoring/references/skill-lookup.md)。用户提供了截图就先读图。要求核对实装时，显式指定槽位，先在信息页核对角色和形态，角色列表还包括非队伍成员。不要切换预设。详情采集与离线复核使用带 Pillow 的解释器。
 
-先预览范围和保存上限。已有截图可直接跳到复核，两步都不连接游戏。
+先预览范围和保存上限。`--plan` 只需 Python 3.12 标准库。已有截图时把 `$detailDir` 指向原目录，按原范围设置 `$detail`，直接跳到复核。预览和复核都不连接游戏。
 
 ```powershell
-$detail = @('--out','./detail','--slots','1','--tabs','skills','--skill','all')
-& $OkUsePython scripts/inspect_loadout.py @detail --auto-scroll --page-limit 14 --plan
+$detail = @('--out',$detailDir,'--slots','1','--tabs','skills','--skill','all')
+python -B scripts/inspect_loadout.py @detail --auto-scroll --page-limit 14 --plan
 ```
 
 实机仅在已授权、上文窗口和空闲检查通过后执行。使用新空目录。若在角色总览已打开的状态开始，加 `--already-open`。遇到弹窗、布局不符或高亮错误立即停，确认实际页面后再恢复。禁止点击下一级、升级、材料或突破。

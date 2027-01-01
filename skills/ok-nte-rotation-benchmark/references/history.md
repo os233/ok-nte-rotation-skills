@@ -1,28 +1,27 @@
 # 单上行与全站验轴复盘
 
-六次同站同预设回放揭示了三个容易误判的情况。多次走向触发点可能源于 OCR 复核，也可能源于丢标。提前结束索敌可能把等待转移到战后。首次点击更快仍可能需要完整的清站确认窗口。旧摘要缺少事件间隔和分支证据，手工复制上次运行 ID 还可能造成自比。历史报告必须拒绝重复 ID，分开记录已观察、未命中和不可比的情况。
+已有运行 ID 时，先按旧到新对比。只知道站点和上下行预设时，可筛选最近的匹配记录。新版第 12 站三路成绩另用[终点站复盘](workflow.md#三路终点站)，跨站行程见[连站数据](#连站数据与单站数据)。
 
 ## 入口与输出
 
-在宿主根目录使用项目解释器。无需在线服务、游戏或新依赖。示例使用 Codex 用户技能目录，其他安装位置按实际路径替换。使用完整技能目录，保留脚本旁的 `station_history.py` 和 `summarize_benchmark.py`。
+在宿主根目录按[设置路径](workflow.md#设置路径)定义 `$flow` 和 `$ProjectPython`。`history` 只读本地记录，无需服务或游戏。下例的 `$old`、`$new` 等为原运行 ID，站号和预设取自旧版双半场案例。选一种查询即可。
 
 ```powershell
-$flow = Join-Path $HOME '.codex/skills/ok-nte-rotation-benchmark/scripts/workflow.py'
-$cli = Join-Path $HOME '.codex/skills/ok-use-ok-mcp-orchestration/scripts/mcp_cli.py'
-.\.venv\Scripts\python.exe $flow --project . history --latest 6 --station 12 --upper 2 --lower 6 --output outputs/station-review-01
-.\.venv\Scripts\python.exe $flow --project . history $old $new
-.\.venv\Scripts\python.exe $flow --project . history $baseline $trial1 $trial2 --vs-first
+& $ProjectPython $flow --project . history $old $new
+& $ProjectPython $flow --project . history $baseline $trial1 $trial2 --vs-first
+& $ProjectPython $flow --project . history --latest 6 --station 12 --upper 2 --lower 6
 ```
 
-- 自动选择按本地创建时间从旧到新排列，只检索带完整站点、双队、全站模式元数据的结果。缺结果或准备失败可能无法归组，按回执另查 MCP audit。明确 ID 按传入顺序，禁止重复。多组条件分开跑。
+- `--latest` 不能与 ID 混用，必须同时给出 `--station`、`--upper` 和 `--lower`，默认查全站。加 `--mode upper` 可查单测上行。未指定下行预设的上行局请按 ID 查，不能补猜队号。
+- 自动匹配按本地创建时间排序。缺结果或准备失败的局可能无法归组，按回执另查本地审计记录。明确传 ID 时按传入顺序，禁止重复。`history` 需要 `exited_to_platform=true`，缺退站证据时用 [review 或单局汇总](../README.md#已有记录怎么查)查原记录。
 - 以首个合格样本核对阵容、模式、采样、超时和声音设置。对照默认取前一个合格样本，`--vs-first` 固定首个指定样本，首个样本被排除时中止对比。必须核对输出的 baseline；用户指定的基线被排除时不得用其他局代替它下结论。模块名不证明安装版本，结合归档、清单和实际加载记录核验，缺失时只作观察。
-- JSON 中 runs 含逐局指标、delta、observed、notes，stats 逐项给样本量、中位数和范围，inspect_ids 标出告警与采样异常，unobserved 表示没有日志证据。旧版未打点的项目保留空值。退出码 0 表示样本通过可比检查，2 表示参数、记录或输出路径问题，4 表示有排除项或样本不足。先读 excluded，再作判断。只在指定新目录时写 history.csv 和 review.md，不覆盖旧文件。
+- JSON 中 runs 含逐局指标、delta、observed、notes，stats 逐项给样本量、中位数和范围，inspect_ids 标出告警与采样异常，unobserved 表示没有日志证据。旧版未打点的项目保留空值。退出码 0 表示样本通过可比检查，2 表示参数、记录或输出路径问题，4 表示有排除项或样本不足。先读 excluded，再作判断。需要导出时追加 `--output $out`，其中 `$out` 是仓外尚不存在的新目录。脚本写入 `history.csv` 和 `review.md`，不覆盖旧文件。
 - 总耗时按 MCP 创建至完成。进场按进入半场至首次战斗调用，角色加载另计。上行复核从最后一次相关索敌或原地复核到退出战斗循环，再计到下行入口。直接识别下行没有复核起点，留空。两段与战斗统计重叠。弹窗从日志确认到首次确认点击，另列决策点；无法由日志知道首个可见像素。结算剩余秒与 HUD 采样跨度分开。点击延迟达到 5 秒或等待转移达到 0.2 秒仅触发排查提示。
 - 回复先写哪项愿望得到验证，再给同口径数据、失败证据、未命中分支和下一次最小验证。单局不能证明稳定性。战斗变快与任务变快分别归因。明确离线、实机与实机后追加修改的边界。
 
 ## 六轮失败链
 
-第 12 站同预设案例，上行队 2、下行队 6。数值仅为历史样本，切勿设成默认阵容、版本或稳定性阈值。
+旧版第 12 站双半场同预设案例，上行队 2、下行队 6。数值仅为历史样本，切勿设成默认阵容、版本或稳定性阈值。
 
 |轮次|上行进场秒|下行进场秒|全程秒|证据与下一步|
 |---|---:|---:|---:|---|
@@ -43,10 +42,10 @@ $cli = Join-Path $HOME '.codex/skills/ok-use-ok-mcp-orchestration/scripts/mcp_cl
 
 连站脚本返回完成站序和退站状态，缺少单站 HUD 测轴字段。单站 history 排除这些记录时不能降低单站校验要求。连站使用独立的 itinerary 命令，按清站、对话和进入下一站分段。缺少点击证据时保留完整换站时间，不把它计作 NPC 耗时。
 
-使用可信的编排技能脚本，按对照局在前的顺序执行。命令仅调用本机 audit，返回码 2 的审计告警仍需逐项复核。不要因此重投。
+将 `$McpCli` 指向可信的编排脚本，`$first` 和 `$second` 为两局原 ID，对照局在前。若需导出，另加 `--output $out` 并指定全新目录。命令仅调用本机 audit，返回码 2 的审计告警仍需逐项复核。不要因此重投。
 
 ```powershell
-.\.venv\Scripts\python.exe $flow --project . --cli $cli itinerary $first $second --output outputs/trips
+& $ProjectPython $flow --project . --cli $McpCli itinerary $first $second
 ```
 
 适用于带 ST123_COMBAT、ST123_CLEAR、上下行预设日志与 completed、exited_to_platform 回执的限时环线连站脚本。按运行 ID 另核对实装版本，脚本摘要一致不代表插件一致。ID 不可重复。多轮须同一脚本、相同站序和预设，单轮只出证据。全程从开始轨外之境到回到站台。战斗调用含部分动画与结算。NPC 从清站到点去下一站，完整换站计至下站入口。缺少唯一点击或走路线图时对应 NPC 与加载时间为空，总 NPC 时间和相关差值也留空。停滞和回中按日志次数计，慢匹配只统计有日志的调用。差值为本轮减首轮。输出目录须全新，Markdown 汇总每轮，CSV 列出每次换站。日志不能证明实际恢复配置或服务已停。
