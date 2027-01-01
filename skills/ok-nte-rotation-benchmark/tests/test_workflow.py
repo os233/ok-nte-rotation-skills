@@ -15,6 +15,124 @@ import workflow as wf  # noqa: E402
 
 
 class Workflow(unittest.TestCase):
+    def test_fixed_team_blocks_every_mode_before_mcp(self):
+        self.db.write_text('{"team_presets":[{"is_fixed":true}]}')
+        self.args.reset_lane = None
+        with (patch.object(wf, "mcp") as mcp,
+              patch.object(wf, "lane_plugin", return_value=("1.0.20", "sha"))):
+            for mode in ("upper", "full", "lane"):
+                self.args.mode = mode
+                self.args.station = 11 if mode != "lane" else None
+                self.args.upper = 2 if mode != "lane" else None
+                self.args.lower = 3 if mode == "full" else None
+                with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "fixed team"):
+                    wf.validate_plan(self.args)
+            self.args.lane = "upper"
+            with self.assertRaisesRegex(ValueError, "fixed team"):
+                wf.lane_plan(self.args)
+            mcp.assert_not_called()
+
+    def test_no_fixed_team_status_or_invalid_binding_stops_before_mcp(self):
+        with patch.object(wf, "mcp") as mcp:
+            self.db.unlink()
+            with self.assertRaisesRegex(ValueError, "database"):
+                wf.validate_plan(self.args)
+            self.db.write_text('{"team_presets":[{}]}')
+            with self.assertRaisesRegex(ValueError, "fixed team"):
+                wf.validate_plan(self.args)
+            self.db.write_text('{"team_presets":[]}')
+            cfg = self.root / "configs/TracklessRealmTask.json"
+            cfg.write_text(json.dumps({"预设队伍6战斗轴": None}))
+            with self.assertRaisesRegex(ValueError, "rotation"):
+                wf.validate_plan(self.args)
+            mcp.assert_not_called()
+
+    def test_submission_keeps_only_selected_rotation_bindings(self):
+        self.setup_plan()
+        from test_benchmark_entries import load
+
+        self.args.station, self.args.upper, self.args.lower = 11, 2, 3
+        self.args.execute = True
+        cfg = self.root / "configs/TracklessRealmTask.json"
+        upper, lower = "预设队伍2战斗轴", "预设队伍3战斗轴"
+        cfg.write_text(json.dumps({upper: "A", lower: "B", "预设队伍1战斗轴": "C",
+                                   "领取奖励": True, "补给": 200}))
+        original = cfg.read_bytes()
+        entries = []
+
+        def submit(args, op, *options):
+            if op != "run-task":
+                return self.ready
+            entries.append(load(Path(options[0]))["Task"]())
+            return {"run_id": "abc"}
+
+        with patch.object(wf, "mcp", side_effect=submit):
+            for mode in ("upper", "full"):
+                self.args.mode = mode
+                self.confirm()
+                self.assertTrue(wf.submit(self.args)["submitted"])
+                task = entries[-1]
+                if mode == "upper":
+                    self.assertEqual(tuple(task._rotation_rows()), ("上行线",))
+                defaults = {upper: "未绑定", lower: "未绑定", "预设队伍1战斗轴": "未绑定",
+                            "领取奖励": False, "补给": 0}
+                task.default_config = defaults.copy()
+                task.load_config()
+                self.assertEqual(task.config, {**defaults, upper: "A",
+                                               lower: "B" if mode == "full" else "未绑定"})
+                self.assertEqual(task.default_config, defaults)
+                task.default_config = {}
+                with self.assertRaisesRegex(RuntimeError, "rotation"):
+                    task.load_config()
+        self.assertEqual(cfg.read_bytes(), original)
+
+    def test_incompatible_installed_loader_blocks_before_mcp(self):
+        self.args.station = 11
+        host = self.root / "src/combat/BaseCombatTask.py"
+        plugin = self.root / "ok_import/trackless_realm/trackless_realm.py"
+        for path in (host, plugin):
+            path.parent.mkdir(parents=True)
+        host.write_text("class BaseCombatTask:\n    def _load_team(self, count): pass\n")
+        plugin.write_text("class Task:\n    def _do_load_char(self, index, fixed): pass\n"
+                          "    # def _load_team(self, count): pass\n"
+                          "    def helper(self):\n        def _load_team(self, count): pass\n")
+        with self.assertRaisesRegex(ValueError, "_load_team"):
+            wf.validate_plan(self.args)
+        plugin.write_text("class Task:\n    def _load_team(self, count): pass\n")
+        wf.validate_plan(self.args)
+        plugin.write_text("class Task(")
+        with self.assertRaisesRegex(ValueError, "cannot check installed loader"):
+            wf.validate_plan(self.args)
+
+    def test_legacy_loader_with_unbound_automatic_team(self):
+        self.args.station = 11
+        host = self.root / "src/combat/BaseCombatTask.py"
+        plugin = self.root / "ok_import/trackless_realm/trackless_realm.py"
+        db = self.root / "user_data/custom_chars/db.json"
+        config = self.root / "configs/TracklessRealmTask.json"
+        for path in (host, plugin):
+            path.parent.mkdir(parents=True)
+        host.write_text("class BaseCombatTask:\n    def _load_team(self, count): pass\n")
+        plugin.write_text("class Task:\n    def _do_load_char(self, index, fixed): pass\n")
+        settings = {"auto_match_team": True, "team_presets": [{"is_fixed": False}],
+                    "characters": {"a": {"feature_ids": [1]}}}
+        db.write_text(json.dumps(settings))
+        config.write_text(json.dumps({"预设队伍2战斗轴": "未绑定"}))
+        wf.validate_plan(self.args)
+        for edits in ({"auto_match_team": False}, {"team_presets": [{"is_fixed": True}]},
+                      {"characters": {}}, {"auto_match_team": "true"}):
+            db.write_text(json.dumps({**settings, **edits}))
+            error = "fixed team" if "team_presets" in edits else "_load_team"
+            with self.assertRaisesRegex(ValueError, error):
+                wf.validate_plan(self.args)
+        db.write_text(json.dumps(settings))
+        config.write_text(json.dumps({"预设队伍2战斗轴": "方案2"}))
+        with self.assertRaisesRegex(ValueError, "_load_team"):
+            wf.validate_plan(self.args)
+        plugin.write_text("class Task:\n    if True:\n        def _load_team(self, count): pass\n"
+                          "    else:\n        def _do_load_char(self, index, slots): pass\n")
+        wf.validate_plan(self.args)
+
     def test_login_forwards_authorization_only_explicitly_and_checks_restore(self):
         args = ["--project", str(self.root), "--cli", str(self.root / "mcp_cli.py"),
                 "login", "--launch-dir", str(self.root), "--ok-use-pid", "42"]
@@ -48,6 +166,9 @@ class Workflow(unittest.TestCase):
             timeout=10,
         )
         (self.root / "configs").mkdir()
+        self.db = self.root / "user_data/custom_chars/db.json"
+        self.db.parent.mkdir(parents=True)
+        self.db.write_text('{"team_presets":[]}')
         self.auto = self.root / "configs/AutoCombatTask.json"
         self.auto.write_text('{"_enabled":false}')
         self.ready = {
@@ -712,6 +833,30 @@ class Workflow(unittest.TestCase):
                 if "next" in result:
                     self.assertEqual(data["next"], result["next"])
 
+    def test_authorized_reuse_only_on_real_start(self):
+        args = ["--project", str(self.root), "--cli", str(self.args.cli), "start",
+                "--mode", "upper", "--station", "10", "--upper", "5", "--reuse-ok-use"]
+        denied = {"submitted": False, "started": False, "error": "authorized_ok_use_unavailable"}
+        for preview in (True, False):
+            with patch.object(wf, "mcp", return_value=denied) as call, redirect_stdout(io.StringIO()):
+                self.assertEqual(wf.main(args + (["--check-only"] if preview else [])), 2)
+                call.assert_called_once()
+                self.assertEqual("--reuse-ok-use" in call.call_args.args, not preview)
+                self.assertEqual(call.call_args.kwargs["environment"]["OK_NTE_BENCH_UPPER_TEAM"], "5")
+        ready = {**self.ready, "state": "idle", "started": True, "via": "ok-use",
+                 "start_receipt": "matched", "target_pid": 55, "launcher_elevated": True,
+                 "input_permissions": {"ready": True, "target_pid": 55}}
+        for changed in ({"start_receipt": "missing"}, {"target_pid": 56}, {"launcher_elevated": False}):
+            with (patch.object(wf, "mcp", return_value={**ready, **changed}) as call,
+                  redirect_stdout(io.StringIO()) as out):
+                self.assertEqual(wf.main(args), 2)
+                self.assertEqual(json.loads(out.getvalue())["next"], "guide")
+                call.assert_called_once()
+        with patch.object(wf, "mcp", side_effect=[ready, self.ready]) as call, redirect_stdout(io.StringIO()):
+            self.assertEqual(wf.main(args), 0)
+            self.assertEqual([c.args[1] for c in call.call_args_list], ["start", "warmup"])
+            self.assertNotIn("--reuse-ok-use", call.call_args.args)
+
     def test_service_environment_only_for_start(self):
         self.args.wait_ready = 45
         self.args.poll_interval = 2
@@ -1075,9 +1220,7 @@ class Workflow(unittest.TestCase):
             wf.submit(self.args)
         self.args.mode = "full"
         self.args.lower = 3
-        path = self.root / "user_data/custom_chars/db.json"
-        path.parent.mkdir(parents=True)
-        path.write_text('{"team_presets":[{"is_fixed":true}]}')
+        self.db.write_text('{"team_presets":[{"is_fixed":true}]}')
         with self.assertRaisesRegex(ValueError, "fixed team"):
             wf.submit(self.args)
 

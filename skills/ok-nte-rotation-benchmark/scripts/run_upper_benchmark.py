@@ -22,6 +22,7 @@ from src.tasks.NTEOneTimeTask import NTEOneTimeTask
 
 BENCHMARK_PLAN = None
 EXPECTED_PRESETS = None
+EXPECTED_ROTATIONS = {}
 
 
 def _setting(key, default, low, high, convert=int):
@@ -68,13 +69,18 @@ class Task(TracklessRealmTask):
 
     def load_config(self):
         """Keep the MCP task's temporary settings in memory."""
-        self.config = self.default_config.copy()
+        if not EXPECTED_ROTATIONS.keys() <= self.default_config.keys():
+            raise RuntimeError("Installed plugin lacks the requested rotation settings")
+        self.config = {**self.default_config, **EXPECTED_ROTATIONS}
 
     def reset_to_start(self):
         pass
 
     def verify_start_state(self):
         return True
+
+    def _rotation_rows(self):
+        return ("上行线",)
 
     def ensure_preset_formation(self, *, lines=("上行线",)):
         if self._lower_team is None:

@@ -5,7 +5,7 @@
 
 ## 设置路径
 
-示例从 ok-nte 宿主根目录运行。将 `$SkillRoot` 设为测轴技能目录，`$McpCli` 设为可信编排技能的 `scripts/mcp_cli.py` 路径。纯离线的 `review`、`history`、`terminal-plan` 无需设置 `$McpCli`。使用 Python 3.12，实机须用宿主解释器。
+示例从 ok-nte 宿主根目录运行。将 `$SkillRoot` 设为测轴技能目录，`$McpCli` 设为可信编排技能的 `scripts/mcp_cli.py` 路径。纯离线的 `prepare`、`review`、`history`、`terminal-plan` 无需设置 `$McpCli`。使用 Python 3.12，实机须用宿主解释器。
 
 ```powershell
 $ProjectRoot = (Get-Location).Path
@@ -15,11 +15,13 @@ $flow = Join-Path $SkillRoot 'scripts/workflow.py'
 
 `$run`、`$base` 等变量只填已核实的原运行 ID。示例里的站点、预设、路线和时间仅示范参数，按已确认的目标替换。只读日志时不要执行启动、登录、预热、预检或提交命令。
 
+双半场先在大世界切队之前按[头像与练度准备](prepare.md)列出缺项。普通 `submit` 预检返回 `next=prepare` 时也走此流程。清单不代表游戏授权。已提交或回执不明时只查原记录。
+
 ## 单路测轴
 
 用 `lane` 单独测限时第 12 站的上行（upper）、中行（middle）或下行（lower）。指定一路无需先通关其他路线。每次只跑一局，完成后留在准备页。采用游戏已保存的四人和当前角色实现，不套用预设，不自动换装、不按 X、不花羽毛、不领赏。记录现有被动增益，比较时保持相同条件。
 
-1. 核对用户授权、当前游戏槽序、固定队或角色中心绑定、目标插件和窗口。`lane_plugin` 会检查插件清单的三段式版本号和源码中的 `_challenge_terminal_line` 入口。仅有版本号不足以确认兼容。升级插件后确认 MCP 实际加载版本。不要用满星成绩做未授权的试跑。重置会清除本路旧成绩，后续失败不会自动恢复。
+1. 核对用户授权、当前游戏槽序、角色头像特征、目标插件和窗口。单路不读取指定方案，缺少头像特征会在重置前停止。`lane_plugin` 会检查插件清单的三段式版本号和源码中的 `_challenge_terminal_line` 入口。仅有版本号不足以确认兼容。升级插件后确认 MCP 实际加载版本。不要用满星成绩做未授权的试跑。重置会清除本路旧成绩，后续失败不会自动恢复。
 2. 从简中路线图或终点站准备页开始。按[启动说明](#显式启动测轴服务)核实独占 MCP。单路冷启动用 `start --mode lane --check-only` 检查权限，不传站号或预设。提交时才把计划写入临时任务，不依赖旧双半场环境变量。下面这一步会联机预检中行，尚未提交挑战。
 
 ```powershell
@@ -70,7 +72,7 @@ $job.run_id
 
 ### 编队收尾
 
-1. 开跑前记录站点准备页两行的槽序，另记游戏预设、本机固定队和战斗轴绑定。只测上行也可能移走下行的同名角色。核对这一影响是否符合本轮授权，保留原图供本机复核。
+1. 开跑前记录站点准备页两行的槽序，另记游戏预设、角色中心自动匹配状态和预设战斗轴绑定。只测上行也可能移走下行的同名角色。核对这一影响是否符合本轮授权，保留原图供本机复核。
 2. 未指定下行预设时，`lower_avatar_slots` 记录套队后、进战前在同一帧识别到头像的下行位置，按 1–4 编号。例如 `[1, 2, 4]` 表示第三格未检出头像。只检测占位，不识别身份。旧记录或未采集时为 null。即使四格都有头像，仍需核对角色和顺序。
 3. `formation_review_ids` 列出需要复查的上行局。任务终态、服务空闲、`exited_to_platform`、本机配置恢复和站内编队恢复应分别验收。任务失败也可能已经换人。多轮共用同一编队时保存首轮原图和最终画面。
 4. 已获操作授权时，退站后核对同一站点。恢复后退出编辑页，再次打开准备页，按原图逐格比较。第 10 站曾在编辑页八格全部匹配，重开后下行第三格仍为空。若未保留、证据不足或用户要求停止，明确报告残留槽位或未核实项。不得为保存编队另开挑战、打下行、重置成绩或覆盖游戏预设。
@@ -92,7 +94,9 @@ $job.run_id
 & $ProjectPython $flow --project $ProjectRoot --cli $McpCli start --check-only --mode upper --station 11 --upper 6 --wait-ready 60
 ```
 
-仅在确认服务未运行且获准启动时按检查结果选择执行环境。`start_here` 使用当前环境，`use_authorized_elevated_launcher` 使用已授权、已提升的 ok-use 服务。保留站点、队伍和解释器，去掉 `--check-only` 执行一次。已有实例不另启。启动后核对服务 PID、目标窗口和输入权限。
+只有在确认服务离线且获准启动时才去掉 `--check-only` 执行一次。保留原模式、站点、队号、等待时间和项目解释器。`start_here` 使用当前环境。`use_authorized_elevated_launcher` 需要本轮允许对可信项目复用管理员版 ok-use，此时自动追加 `--reuse-ok-use`，无需再次询问。若本轮明确限定其他工具，禁止切换。始终不主动申请管理员权限。
+
+使用含 `mcp_start.py` 的完整编排 Skill。静默交接只复用在线 full 服务，核对 `via=ok-use`、`start_receipt=matched`、服务和游戏 PID、输入权限及新帧。该步骤不启动游戏、不提交测轴。没有可用服务、超时或回执不明时停止，按 `guide` 核实，不自动重发。
 
 ```powershell
 & $ProjectPython $McpCli --project $ProjectRoot preflight --check-mcp --target-exe HTGame.exe
@@ -100,7 +104,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Input preflight failed' }
 & $ProjectPython $McpCli --project $ProjectRoot assert-idle --check-mcp
 ```
 
-全站使用 `--mode full` 并传不同的 `--lower`。启动前会校验本地自动战斗或固定队设置。默认 `--combat-timeout 360 --poll-interval 2`，禁止放弃已有挑战，上行完成后退站。启动成功不代表已经进站。仅申请启动服务时在这里结束。
+全站使用 `--mode full` 并传不同的 `--lower`。三种模式都要求角色中心未启用全局固定队。角色库缺失或固定状态不明时停止，不改配置。默认 `--combat-timeout 360 --poll-interval 2`，禁止放弃已有挑战，上行完成后退站。启动成功不代表已经进站。仅申请启动服务时在这里结束。
 
 `started=true` 表示确认了本轮新进程，`settings_applied=true` 表示已传入环境，实际任务仍需核对进程内设置。已在线的服务不会被改写或替换。已有实例、冷启动超时或状态不明时先查 guide，勿重启或提交。旧 CLI 不支持启动预检时停止，核对编排技能版本和更新授权。
 
@@ -114,7 +118,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Input preflight failed' }
 
 本节只用于双半场站。`submit` 和单路的 `lane` 不加 `--execute` 时均会检查在线实例、空闲和输入权限，并调用 `warmup` 获取非缓存截图。它们不会开始挑战。请勿将这些命令用于离线检查。
 
-先记录已验证包、候选包版本和本轮唯一变量。核实授权、窗口、路线图、槽位、装备、实现和声音开关。服务启动前设置站点及预设，示例假定第 11 站已确认是双半场、上行队伍 6、下行变量留空。上行单测须关闭常驻自动战斗，全站须关闭固定队伍。
+先记录已验证包、候选包版本和本轮唯一变量。核实授权、窗口、路线图、槽位、装备、实现和声音开关。服务启动前设置站点及预设，示例假定第 11 站已确认是双半场、上行队伍 6、下行变量留空。上行单测还须关闭常驻自动战斗。
 
 ```powershell
 $online = @($flow, '--project', $ProjectRoot, '--cli', $McpCli)
@@ -125,6 +129,8 @@ if ($LASTEXITCODE -ne 0 -or $check.state -ne 'ready' -or $check.submitted -ne $f
 }
 $check
 ```
+
+预检的 `rotations` 只列出本次出战预设已指定的方案。单上行即使传了 `--lower` 也只加载上行轴。全站分别加载上下行轴。未绑定行按头像识别，启用自动匹配时需有完整角色 ID 才能命中整队。临时任务不继承日常领奖或补给设置。配置变化后重新核对预检结果。
 
 将示例名换为角色中心的唯一名称或 ID，按 HUD 槽序填写。全站另传 --lower-roster 和下行四人。显式绑定的四个角色 ID 齐全时可以省略该行名单。未绑定、工坊空角色槽和终点站必须提供名单。示例只描述已核实的目标，不能由编号推断阵容。
 

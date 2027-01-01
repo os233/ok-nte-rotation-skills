@@ -1,7 +1,6 @@
 """Open the NTE team screen and select a preset team by number.
 
-Runs on ok-use's Python (has ok_use + PIL). Only uses visible UI and normal
-foreground input. The game window must be controllable and in the same session.
+Runs on ok-use's Python (has ok_use + PIL). Use --background for verified phone navigation without focusing. The game window must be controllable and in the same session.
 Start from the main world; if the team screen is already open, it selects directly.
 
 Usage:
@@ -11,7 +10,9 @@ Usage:
 """
 
 import argparse
+import json
 import math
+import subprocess
 import sys
 import tempfile
 import time
@@ -69,11 +70,28 @@ def is_team_ui(img):
     return bright_ratio(img, QUICK_FORM_BUTTON_REGION) >= TEAM_UI_BRIGHT_RATIO
 
 
+def phone_target(words):
+    points = words.get("编队", [])
+    if len(points) != 1 or not {"商城", "活动", "青山绿水"}.intersection(words):
+        raise ScreenError("Phone page or formation label not confirmed")
+    x, y = points[0]
+    if not (800 <= x <= 1080 and 365 <= y <= 555):
+        raise ScreenError("Unexpected formation tile")
+    return x, y - 22
+
+
+def formation(words):
+    return (any(x < 260 and y > 510 for x, y in words.get("快速编队", []))
+            and any(240 < x < 460 and y > 510
+                    for label in ("启用", "已启用") for x, y in words.get(label, [])))
+
+
 class TeamScreen:
     def __init__(self, ok, hwnd, image, path, deadline):
         self.ok, self.image, self.path = ok, image, path
         self.hwnd, self.deadline = hwnd, deadline
         self.options = dict(window=hwnd, mode="foreground", keep_focus=True)
+        self.verify = None
 
     def remaining(self):
         left = self.deadline - time.monotonic()
@@ -87,7 +105,11 @@ class TeamScreen:
 
     def capture(self):
         self.remaining()
-        self.ok.screenshot(window=self.hwnd, max_size=FRAME, path=self.path)
+        if self.verify:
+            self.verify()
+        shot = self.ok.screenshot(window=self.hwnd, max_size=FRAME, path=self.path)
+        if self.verify and (shot.get("popups") or shot["window"]["hwnd"] != self.hwnd):
+            raise ScreenError("Unexpected dialog or window")
         with self.image.open(self.path) as frame:
             img = frame.convert("RGB")
         self.remaining()
@@ -97,6 +119,52 @@ class TeamScreen:
         self.remaining()
         self.ok.click(x=point[0], y=point[1], **self.options)
         self.wait(1.2)
+
+    def background(self, read, from_world=False):
+        def observe():
+            img = self.capture()
+            words = read(img)
+            self.remaining()
+            return words
+
+        def press(point):
+            self.remaining()
+            if self.verify:
+                self.verify()
+            target = {"window": self.hwnd, "mode": "background", "x": point[0], "y": point[1]}
+            try:
+                self.ok.mouse_down(**target)
+                self.wait(0.14)
+            finally:
+                self.ok.mouse_up(**target)
+
+        words = observe()
+        if formation(words):
+            return
+        if from_world and "编队" not in words and not {"活动", "商城", "青山绿水"}.intersection(words):
+            if self.verify:
+                self.verify()
+            self.ok.key(window=self.hwnd, mode="background", keys="esc")
+            self.wait(1.2)
+            words = observe()
+        target = phone_target(words)
+        x, y = phone_target(observe())
+        if abs(x - target[0]) > 5 or abs(y - target[1]) > 5:
+            raise ScreenError("Formation tile changed")
+        if self.verify:
+            from PIL import ImageChops, ImageStat
+            with self.image.open(self.path) as last:
+                before = last.convert("RGB")
+            rect = (x - 28, y - 16, x + 28, y + 36)
+            delta = ImageChops.difference(before.crop(rect), self.capture().crop(rect))
+            if max(ImageStat.Stat(delta).mean) > 8:
+                raise ScreenError("Formation tile changed after OCR")
+        press((x, y))
+        for _ in range(4):
+            self.wait(0.7)
+            if formation(observe()):
+                return
+        raise ScreenError("Formation page unconfirmed after one click; inspect before any retry")
 
     def open(self):
         img = self.capture()
@@ -138,8 +206,17 @@ def main(argv=None):
     parser.add_argument("--window", default="异环")
     parser.add_argument("--hwnd", type=int)
     parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--background", action="store_true", help="open only, no focus or enable")
+    parser.add_argument("--from-world", action="store_true", help="confirmed idle world, allow one Esc")
+    parser.add_argument("--project", type=Path, help="trusted ok-nte root for local OCR")
+    parser.add_argument("--ok-use-pid", type=int)
     parser.add_argument("--max-wait", type=float, default=30.0)
     args = parser.parse_args(argv)
+    if args.background:
+        if not args.project or not args.ok_use_pid or not args.hwnd or args.team or args.enable:
+            parser.error("--background requires --project --hwnd --ok-use-pid and only opens the page")
+    elif args.from_world or args.project or args.ok_use_pid:
+        parser.error("background options require --background")
     if args.enable and args.team is None:
         parser.error("--enable requires --team")
     if not math.isfinite(args.max_wait) or args.max_wait <= 0:
@@ -150,13 +227,43 @@ def main(argv=None):
         from ok_use.client import connect
         from PIL import Image
 
-        ok = connect()
+        if args.background:
+            from ok_use.bridge import live_server
+            info = live_server() or {}
+            if info.get("pid") != args.ok_use_pid or info.get("elevated") is not True:
+                raise ScreenError("Authorized ok-use session unavailable")
+            ok = connect(local=False, timeout=6)
+        else:
+            ok = connect()
         hwnd = select_target_window(ok.list_windows()["windows"], args.window, args.hwnd)
         if args.debug:
             log(f"HWND={hwnd}")
         with tempfile.TemporaryDirectory() as folder:
             screen = TeamScreen(ok, hwnd, Image, str(Path(folder) / "frame.png"), deadline)
-            screen.open()
+            if args.background:
+                def verify():
+                    rows = [w for w in ok.list_windows()["windows"] if w["hwnd"] == hwnd]
+                    if (ok.get_status()["pid"] != args.ok_use_pid or len(rows) != 1
+                            or rows[0]["process"] != "HTGame.exe" or not rows[0]["controllable"]
+                            or rows[0]["class"] != "UnrealWindow" or rows[0]["minimized"]
+                            or rows[0].get("other_virtual_desktop") or rows[0]["pid"] != pid):
+                        raise ScreenError("Game identity or permission changed")
+
+                def read(img):
+                    if img.width != FRAME or abs(img.height - 619) > 2:
+                        raise ScreenError("Only 16:9 game clients supported")
+                    python = args.project.resolve() / ".venv/Scripts/python.exe"
+                    result = subprocess.run(
+                        [str(python), "-I", "-B", "-X", "utf8", str(Path(__file__).with_name("team_ocr.py")),
+                         screen.path], cwd=folder, capture_output=True, check=True,
+                        timeout=screen.remaining())
+                    return json.loads(result.stdout)
+
+                pid, = [w["pid"] for w in ok.list_windows()["windows"] if w["hwnd"] == hwnd]
+                screen.verify = verify
+                screen.background(read, args.from_world)
+            else:
+                screen.open()
             if args.team is None:
                 log("OK: team screen open")
             else:

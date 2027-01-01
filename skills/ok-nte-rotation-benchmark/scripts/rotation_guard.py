@@ -11,6 +11,10 @@ from types import CodeType
 LANE_NAMES = {"upper": "上行线", "middle": "中行线", "lower": "下行线"}
 
 
+class MissingPortrait(ValueError):
+    """A known target has no character record or saved portrait yet."""
+
+
 def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
@@ -89,8 +93,10 @@ def _implementation(project, impl):
 
 def _portraits(project, character):
     features = character.get("feature_ids")
-    if not isinstance(features, list) or not features:
-        raise ValueError("missing target portrait features")
+    if features is None or features == []:
+        raise MissingPortrait("missing target portrait features")
+    if not isinstance(features, list):
+        raise TypeError("invalid target portrait features")
     root = project / "user_data/custom_chars/features"
     hashes = []
     for key in features:
@@ -111,6 +117,8 @@ def _select(presets, characters, binding, requested, auto):
     ids = []
     for value in requested or [slot.get("char_id") for slot in slots]:
         found = [c for c, row in characters.items() if value and value in (c, row.get("name"))]
+        if requested and value and not found:
+            raise MissingPortrait("target character missing; check roster before scanning")
         if len(found) != 1:
             raise ValueError("supply four unambiguous target names or IDs in HUD order")
         ids.append(found[0])

@@ -51,6 +51,22 @@ class LaneTests(unittest.TestCase):
         task._reset_requested = reset
         return task
 
+    def test_no_portraits_cannot_reset_even_with_global_team(self):
+        before = dict.fromkeys(terminal.LANES, 80)
+        task = self.task("中行线", before, reset=True)
+        del task._check_bindings
+        manager = task._check_bindings.__globals__["CustomCharManager"].return_value
+        manager.get_all_characters.return_value = {"a": {"feature_ids": []}}
+        task._has_usable_fixed_slot = Mock(return_value=True)
+        with self.assertRaisesRegex(RuntimeError, "features"):
+            task._measure(before)
+        task.operate_click.assert_not_called()
+        task._prepare_terminal_line.assert_not_called()
+        task._challenge_terminal_line.assert_not_called()
+        task._has_usable_fixed_slot.assert_not_called()
+        manager.get_all_characters.return_value["a"]["feature_ids"] = ["portrait"]
+        task._check_bindings()
+
     def test_unrelated_portrait_cannot_clear_existing_score(self):
         before = dict.fromkeys(terminal.LANES, 80)
         task = self.task("中行线", before, reset=True)
@@ -218,6 +234,9 @@ class LaneTests(unittest.TestCase):
         self.assertIsNone(row["lane_sec"])
 
     def test_cli_compiles_one_guarded_submission_and_never_retries(self):
+        db = self.root / "user_data/custom_chars/db.json"
+        db.parent.mkdir(parents=True)
+        db.write_text('{"team_presets":[]}')
         plugin = self.root / "ok_import/trackless_realm"
         plugin.mkdir(parents=True)
         (plugin / "trackless_realm.py").write_text("def _challenge_terminal_line(): pass")

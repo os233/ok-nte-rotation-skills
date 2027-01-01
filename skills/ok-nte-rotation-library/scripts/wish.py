@@ -45,7 +45,10 @@ def plan(goal):
     ids = {int(x) for x in re.findall(r"(\d+)队(?!伍|\d)", roster)}
     for group in re.findall(r"(?:队伍?|预设|编队)(\d+(?:[、,\uFF0C和与及/]\d+)*)", roster):
         ids.update(map(int, re.findall(r"\d+", group)))
-    names = sorted({c for card in cards for c in card["slots"] if c in goal})
+    # Historical cards need not cover every playable character.
+    known = {c for card in cards for c in card["slots"]} | {"浔"}
+    requested = re.sub(r"(?<![a-z])Hotori(?![a-z])", "浔", goal, flags=re.IGNORECASE)
+    names = sorted(c for c in known if c in requested)
     tags = sorted(
         {tag for tag in ("黯星", "增攻", "护盾", "创生", "爆发", "双输出") if tag in goal}
     )

@@ -9,6 +9,20 @@ description: Use ok-use to open the in-game team (编队) screen in 异环/NTE, 
 
 桌面采集或操作前由 Agent 自动用 ok-use 独立解释器检查所需模块。完整桌面环境用 `& $OkUsePython -c "import ok_use.client, PIL.Image"`。缺项先切换到已有工具环境。新环境可用 `uv tool install --with Pillow ok-use`，再按 [ok-use](https://github.com/ok-oldking/ok-use) 说明配置服务。未经授权不安装。检查通过后仍需确认窗口可控。
 
+## 配合测轴
+
+按[准备清单](../ok-nte-rotation-benchmark/references/prepare.md)操作时，记录并核实原活动队号，目标取自本轮 `visit.preset`。启用前后分别核实高亮编号与阵容。已启用目标队时不重复切队。头像和练度共用一次访问，结束后检查原队恢复。
+
+## 后台打开编队页
+
+仅本轮允许 ok-use 后台操作、已确认普通大世界且空闲独占时使用。先按下面的交接规则核实 MCP。传入已核实的游戏句柄、现有 ok-use 服务 PID 和可信宿主路径。若已经在手机页或编队页，去掉 `--from-world`。此选项允许从已确认的大世界按一次 Esc。
+
+```powershell
+& $OkUsePython -B scripts/open_team.py --background --hwnd $gameHwnd --ok-use-pid $server --project $ProjectRoot --from-world
+```
+
+脚本按 16:9 截图调用宿主已有的 OnnxOCR 和 OpenVINO。两帧核对「编队」与手机页其他文字，再检查按钮区域是否变化。后台按下、松开各一次，必须同时读到「快速编队」和「启用」或「已启用」才报告已打开。不抢焦点、不自动转前台、不改队。未切页时检查现状，不重复点。下一步按准备清单核对高亮、四槽与已启用状态。只允许后台时禁止改用下面的前台预设脚本。
+
 ## 操作范围
 
 若与 MCP 共用窗口，按 [ok-use-ok-mcp-orchestration](https://github.com/os233/ok-use-ok-mcp-orchestration) 串行交接。确认相关任务终态并通过 `assert-idle --check-mcp`（已知 ID 时加 `--run-id $run`）后才接管。排队、运行、停止中或状态未知时禁止输入和抢焦点。

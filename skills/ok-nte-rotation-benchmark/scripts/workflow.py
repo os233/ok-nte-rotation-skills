@@ -1,6 +1,7 @@
 """One JSON document per invocation. Only start may launch MCP. Never retries submissions."""
 
 import argparse
+import ast
 import hashlib
 import importlib.util
 import json
@@ -13,7 +14,13 @@ import tempfile
 from pathlib import Path
 from statistics import mean, median
 
-from rotation_guard import LANE_NAMES, fingerprint, resolve_rotations, rotation_verified
+from rotation_guard import (
+    LANE_NAMES,
+    MissingPortrait,
+    fingerprint,
+    resolve_rotations,
+    rotation_verified,
+)
 from summarize_benchmark import compare, group_sources, seconds, source_id, summarize
 
 DEFAULT_ROLLBACK_SECONDS = 5
@@ -42,7 +49,7 @@ def mcp(args, *parts, environment=None):
         raise TypeError("unexpected MCP response")
     if parts[0] == "audit" and process.returncode == 2 and data.get("scope") == "local":
         return data
-    if process.returncode == 2 and parts[0] in ("close", "focus-report", "login"):
+    if process.returncode == 2 and parts[0] in ("close", "focus-report", "login", "game"):
         return data
     if process.returncode and parts[0] not in ("wait", "start"):
         permissions = data.get("input_permissions")
@@ -73,7 +80,70 @@ def latest_id(runs):
     return run_id(latest["run_id"]) if latest else "."
 
 
+def check_team_loader(project):
+    """Reject global overrides and return only named per-preset rotations."""
+    db = project / "user_data/custom_chars/db.json"
+    if not db.is_file():
+        raise ValueError("character database missing; cannot verify fixed team status")
+    data = json.loads(db.read_text("utf-8-sig"))
+    presets = data.get("team_presets") if isinstance(data, dict) else None
+    if not isinstance(presets, list) or any(
+        not isinstance(team, dict) or team.get("is_fixed") is not False for team in presets
+    ):
+        raise ValueError("benchmark requires fixed team disabled in the character center")
+
+    config = project / "configs/TracklessRealmTask.json"
+    settings = json.loads(config.read_text("utf-8-sig")) if config.is_file() else {}
+    if not isinstance(settings, dict):
+        raise ValueError("invalid trackless configuration")
+    rotations = {}
+    for n in range(1, 7):
+        key = f"预设队伍{n}战斗轴"
+        name = settings.get(key, "未绑定")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"invalid rotation for preset {n}")
+        if name != "未绑定":
+            rotations[key] = name
+
+    host = project / "src/combat/BaseCombatTask.py"
+    plugin = project / "ok_import/trackless_realm/trackless_realm.py"
+    if not (host.is_file() and plugin.is_file()):
+        return rotations
+
+    def methods(path):
+        try:
+            tree = ast.parse(path.read_text("utf-8-sig"), filename=path.name)
+        except SyntaxError as exc:
+            raise ValueError(f"cannot check installed loader: {path.name}:{exc.lineno}") from exc
+        # Compatibility plugins may define the two hooks in conditional class branches.
+        names = set()
+        for cls in tree.body:
+            if not isinstance(cls, ast.ClassDef):
+                continue
+            statements = list(cls.body)
+            while statements:
+                node = statements.pop()
+                if isinstance(node, ast.If):
+                    statements.extend(node.body + node.orelse)
+                elif isinstance(node, ast.FunctionDef):
+                    names.add(node.name)
+        return names
+
+    base, installed = methods(host), methods(plugin)
+    if ("_load_team" in base and "_do_load_char" not in base
+            and "_do_load_char" in installed and "_load_team" not in installed):
+        characters = data.get("characters")
+        if (rotations or not config.is_file() or data.get("auto_match_team") is not True
+                or not isinstance(characters, dict)
+                or not any(isinstance(c, dict) and c.get("feature_ids") for c in characters.values())):
+            raise ValueError("installed trackless_realm overrides only _do_load_char; "
+                             "host uses _load_team; update plugin for explicit bindings or verify "
+                             "unbound presets, auto-match and character features")
+    return rotations
+
+
 def validate_plan(args):
+    rotations = check_team_loader(args.project)
     if args.mode == "lane":
         if any(x is not None for x in (args.station, args.upper, args.lower)):
             raise ValueError("lane startup takes no half-station presets")
@@ -93,11 +163,9 @@ def validate_plan(args):
         settings = json.loads(config.read_text("utf-8-sig"))
         if not isinstance(settings, dict) or settings.get("_enabled") is not False:
             raise ValueError("AutoCombatTask must be disabled before single-half testing")
-    else:
-        db = args.project / "user_data/custom_chars/db.json"
-        presets = json.loads(db.read_text("utf-8-sig"))["team_presets"]
-        if any(team["is_fixed"] for team in presets):
-            raise ValueError("full station requires fixed team disabled")
+    teams = (args.upper,) if args.mode == "upper" else (args.upper, args.lower)
+    keys = {f"预设队伍{n}战斗轴" for n in teams}
+    return {key: name for key, name in rotations.items() if key in keys}
 
 
 def warmup(args, pid=None):
@@ -134,6 +202,7 @@ def start(args):
     result = mcp(
         args, "start", "--target-exe", "HTGame.exe", "--wait-ready", str(args.wait_ready),
         *(["--check-only"] if args.check_only else []),
+        *(["--reuse-ok-use"] if not args.check_only and getattr(args, "reuse_ok_use", False) else []),
         environment={"OK_NTE_BENCH_" + k: str(v) for k, v in settings.items()},
     )
     if result.get("submitted") is not False:
@@ -142,6 +211,12 @@ def start(args):
         return result, 3
     if result.get("error"):
         return result, 2
+    if result.get("via") == "ok-use" and (
+        result.get("start_receipt") != "matched" or result.get("started") is not True
+        or result.get("launcher_elevated") is not True or not result.get("target_pid")
+        or result.get("input_permissions", {}).get("target_pid") != result["target_pid"]
+    ):
+        return {**result, "error": "start_unconfirmed", "next": "guide"}, 2
     if args.check_only and result.get("state") == "planned":
         return result, 0
     if (result.get("idle") is not True or not result.get("pid")
@@ -181,6 +256,7 @@ def lane_plugin(project):
 
 
 def lane_plan(args):
+    check_team_loader(args.project)
     if args.reset_lane is not None and args.reset_lane != args.lane:
         raise ValueError("reset-lane must match the selected lane")
     if args.execute and (not args.expected_pid or not args.expected_latest):
@@ -197,9 +273,9 @@ def local_plan(args):
     if getattr(args, "command", None) == "lane":
         details = lane_plan(args)
     else:
-        validate_plan(args)
+        rotations = validate_plan(args)
         details = dict(mode=args.mode, station=args.station, upper_team=args.upper,
-                       lower_team=args.lower)
+                       lower_team=args.lower, rotations=rotations)
     plugin = args.project / "ok_import/trackless_realm/trackless_realm.py"
     source = plugin.read_bytes()
     required = (b"def _check_station_team(", b"def _benchmark_portraits_match(")
@@ -245,6 +321,65 @@ def preflight(args):
         "focus_monitor": True,
         **details,
     }
+
+
+def submit_portrait(args):
+    from portrait import digest, validate_db
+
+    if (len(set(args.roster)) != 4 or any(not n.strip() or n.casefold() == "unknown" for n in args.roster)
+            or args.observed_name != args.roster[args.slot - 1] or args.active != args.preset):
+        raise ValueError("verify active preset and independent character name")
+    if (args.preview is None) != (args.confirm_save is None):
+        raise ValueError("save requires both preview run ID and confirmed review ID")
+    if args.preview is not None and (run_id(args.preview) != args.expected_latest
+                                     or not re.fullmatch("[0-9a-f]{64}", args.confirm_save)):
+        raise ValueError("latest run must be the reviewed preview")
+    import cv2
+    import numpy as np
+
+    evidence = args.name_crop.read_bytes()
+    name_img = cv2.imdecode(np.frombuffer(evidence, np.uint8), cv2.IMREAD_COLOR)
+    if name_img is None or name_img.std() < 8:
+        raise ValueError("missing character name crop")
+    db = args.project / "user_data/custom_chars/db.json"
+    raw = db.read_bytes()
+    plan = {"pid": args.expected_pid, "preset": args.preset, "roster": args.roster,
+            "slot": args.slot, "observed_name": args.observed_name, "name_hash": digest(evidence),
+            "db": str(db), "db_hash": digest(raw)}
+    validate_db(json.loads(raw), plan)
+    config = args.project / "configs/AutoCombatTask.json"
+    if json.loads(config.read_bytes())["_enabled"] is not False:
+        raise ValueError("disable persistent AutoCombatTask in the isolated test profile")
+    if args.preview:
+        directory = args.project / "logs/mcp" / args.preview
+        if ((directory / "save.attempt").exists()
+                or digest((directory / "portrait.json").read_bytes()) != args.confirm_save):
+            raise ValueError("preview changed or already used")
+    ready = mcp(args, "preflight", "--check-mcp", "--target-exe", "HTGame.exe")
+    if (ready.get("ready_for_baseline") is not True or ready.get("mcp_reachable") is not True
+            or ready["connection"]["pid"] != args.expected_pid
+            or ready["input_permissions"]["ready"] is not True
+            or ready["input_permissions"]["target_pid"] != args.game_pid):
+        raise ValueError("unverified game or MCP instance")
+    plan["game_pid"] = args.game_pid
+    warmup(args, args.expected_pid)
+    logic = Path(__file__).with_name("portrait.py").read_text("utf8")
+    adapter = Path(__file__).with_name("run_portrait.py").read_text("utf8")
+    bound = (f"{logic}\nPLAN = {plan!r}\nPREVIEW = {args.preview!r}\n"
+             f"CONFIRM = {args.confirm_save!r}\n")
+    source = adapter.replace("from portrait import PLAN, execute", bound)
+    compile(source, "run_portrait.py", "exec")
+    with tempfile.TemporaryDirectory() as tmp:
+        script = Path(tmp) / "portrait_task.py"
+        script.write_text(source, encoding="utf8")
+        if idle(args) != args.expected_pid or db.read_bytes() != raw:
+            raise ValueError("profile or service changed")
+        result = mcp(args, "run-task", str(script), "--expected-pid", str(args.expected_pid),
+                     "--expected-latest", args.expected_latest)
+    rid = run_id(result.get("run_id"))
+    return {"run_id": rid, "submitted": True, "challenge": False,
+            "action": "associate_and_rescan" if args.preview else "preview",
+            "next": "check_run", "evidence": str(args.project / "logs/mcp" / rid)}
 
 
 def monitored_entry(source, cli):
@@ -302,6 +437,11 @@ def submit(args):
     if source.count(marker) != 1:
         raise ValueError("entry has no unique plan guard")
     source = source.replace(marker, f"{key} = {expected!r}")
+    if plan["mode"] != "lane":
+        marker = "EXPECTED_ROTATIONS = {}"
+        if source.count(marker) != 1:
+            raise ValueError("entry has no unique rotation guard")
+        source = source.replace(marker, f"EXPECTED_ROTATIONS = {plan['rotations']!r}")
     guard = Path(__file__).with_name("rotation_guard.py").read_text("utf8")
     marker = "from rotation_guard import arm_benchmark, capture_rotation, rotation_receipt"
     if source.count(marker) != 1 or source.count("BENCHMARK_PLAN = None") != 1:
@@ -635,6 +775,10 @@ def main(argv=None):
     doctor = commands.add_parser("doctor", help="Check local dependencies without starting MCP")
     doctor.add_argument("mode", choices=("live", "desktop", "ocr"))
     commands.add_parser("warmup", help="verify fresh idle frame without a task")
+    game = commands.add_parser("game", allow_abbrev=False, help="one authorized CN launcher attempt")
+    game.add_argument("--launch-dir", type=Path, required=True)
+    game.add_argument("--ok-use-pid", type=int, required=True)
+    game.add_argument("--allow-launch-focus", action="store_true", required=True)
     login = commands.add_parser("login", allow_abbrev=False, help="NTE login before MCP startup")
     login.add_argument("--launch-dir", type=Path, required=True)
     login.add_argument("--ok-use-pid", type=int, required=True)
@@ -644,6 +788,27 @@ def main(argv=None):
     close = commands.add_parser("close", allow_abbrev=False, help="close one owned idle service")
     close.add_argument("--expected-pid", type=int, required=True)
     close.add_argument("--expected-latest", required=True)
+    prepare = commands.add_parser(
+        "prepare", allow_abbrev=False, help="offline portrait and loadout plan; no window input"
+    )
+    prepare.add_argument("--active", type=int, choices=range(1, 7), help="confirmed active preset")
+    prepare.add_argument("--profiles", type=Path, help="local character_profile library")
+    prepare.add_argument("--field", action="append", default=[], help="required verified field")
+    prepare.add_argument("--for-character", action="append", default=[], help="limit loadout checks")
+    prepare.add_argument("--current-profile", action="append", default=[], help="checked basename")
+    prepare.add_argument("--refresh", action="append", default=[], help="rescan named loadout")
+    portrait = commands.add_parser("portrait", allow_abbrev=False, help="scan or confirm one missing portrait")
+    portrait.add_argument("--expected-pid", type=int, required=True)
+    portrait.add_argument("--expected-latest", required=True)
+    portrait.add_argument("--game-pid", type=int, required=True)
+    portrait.add_argument("--active", type=int, choices=range(1, 7), required=True)
+    portrait.add_argument("--preset", type=int, choices=range(1, 7), required=True)
+    portrait.add_argument("--roster", nargs=4, required=True)
+    portrait.add_argument("--slot", type=int, choices=range(1, 5), required=True)
+    portrait.add_argument("--observed-name", required=True)
+    portrait.add_argument("--name-crop", type=Path, required=True)
+    portrait.add_argument("--preview", help="reviewed preview run ID")
+    portrait.add_argument("--confirm-save", help="review ID only after explicit user consent")
     plan = commands.add_parser("submit", help="online preflight only unless --execute")
     launch = commands.add_parser("start", help="start service only, never submit")
     launch.add_argument("--check-only", action="store_true",
@@ -651,13 +816,16 @@ def main(argv=None):
     launch.add_argument(
         "--wait-ready", type=int, choices=range(1, 121), default=45, metavar="SECONDS"
     )
+    launch.add_argument("--reuse-ok-use", action="store_true",
+                        help="allow an already authorized ok-use launcher for this start only")
     launch.add_argument("--poll-interval", type=float, default=2.0)
     launch.add_argument("--combat-timeout", type=int, default=360)
-    for command in (plan, launch):
+    for command in (plan, launch, prepare):
         modes = ("upper", "full", "lane") if command is launch else ("upper", "full")
         command.add_argument("--mode", choices=modes, required=True)
-        command.add_argument("--station", type=int, choices=range(1, 13), required=command is plan)
-        command.add_argument("--upper", type=int, choices=range(1, 7), required=command is plan)
+        if command is not prepare:
+            command.add_argument("--station", type=int, choices=range(1, 13), required=command is plan)
+        command.add_argument("--upper", type=int, choices=range(1, 7), required=command is not launch)
         command.add_argument("--lower", type=int, choices=range(1, 7))
     lane = commands.add_parser(
         "lane", allow_abbrev=False, help="one terminal lane, preflight only unless --execute"
@@ -665,8 +833,9 @@ def main(argv=None):
     lane.add_argument("--lane", action=SingleLane, required=True, choices=LANE_NAMES)
     lane.add_argument("--reset-lane", action=SingleLane, choices=LANE_NAMES,
                       help="reset only this lane with explicit authorization")
-    plan.add_argument("--upper-roster", nargs=4, metavar="CHAR")
-    plan.add_argument("--lower-roster", nargs=4, metavar="CHAR")
+    for command in (plan, prepare):
+        command.add_argument("--upper-roster", nargs=4, metavar="CHAR", required=command is prepare)
+        command.add_argument("--lower-roster", nargs=4, metavar="CHAR")
     lane.add_argument("--roster", nargs=4, metavar="CHAR")
     plan.add_argument("--upper-version")
     plan.add_argument("--lower-version")
@@ -711,13 +880,20 @@ def main(argv=None):
         check = dependency_report(args)
         print(json.dumps(check, indent=2))
         return 2 if check["missing"] else 0
-    if (args.command not in ("review", "history", "terminal-plan")
+    if (args.command not in ("review", "history", "terminal-plan", "prepare")
             or getattr(args, "with_focus", False)) and not args.cli:
         parser.error("supply --cli for this command")
     try:
         if args.cli:
             args.cli = args.cli.resolve(strict=True)
-        if args.command == "terminal-plan":
+        if args.command == "prepare":
+            from preparation import prepare_teams
+
+            data = prepare_teams(args)
+            code = 0 if data["next"] == "preflight" else 3
+        elif args.command == "portrait":
+            data, code = submit_portrait(args), 0
+        elif args.command == "terminal-plan":
             from terminal import plan as terminal_plan
 
             data, code = terminal_plan(args)
@@ -740,6 +916,12 @@ def main(argv=None):
             from station_history import history
 
             data, code = history(args, run_id, reasons)
+        elif args.command == "game":
+            data = mcp(args, "game", "--launch-dir", str(args.launch_dir.resolve()),
+                       "--ok-use-pid", str(args.ok_use_pid), "--allow-launch-focus")
+            code = 0 if (data.get("phase") == "game" and data.get("submitted") is False
+                         and data.get("pid") and data.get("hwnd")
+                         and data.get("next") in ("login", "verify_hud")) else 2
         elif args.command == "login":
             options = ["--launch-dir", str(args.launch_dir.resolve()), "--ok-use-pid",
                        str(args.ok_use_pid)]
@@ -787,7 +969,11 @@ def main(argv=None):
             data.update(closed=None, submitted=False, next="guide")
         if args.command == "resume":
             data["run_id"] = args.run_id
-        if args.command in ("submit", "lane") and args.execute:
+        if isinstance(exc, MissingPortrait):
+            data["error"] = str(exc)
+            if args.command == "submit" and not args.execute:
+                data.update(submitted=False, next="prepare")
+        if args.command == "portrait" or (args.command in ("submit", "lane") and args.execute):
             data["next"] = "inspect MCP records; never resubmit on unknown status"
         code = 2
     print(json.dumps(data, ensure_ascii=False, indent=2))

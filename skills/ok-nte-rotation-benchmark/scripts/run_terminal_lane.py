@@ -124,10 +124,8 @@ class Task(TracklessRealmTask):
     def _check_bindings(self):
         manager = CustomCharManager()
         characters = manager.get_all_characters()
-        if not any(c["feature_ids"] for c in characters.values()) and not (
-            self._has_usable_fixed_slot(manager, characters)
-        ):
-            raise RuntimeError("Check character features or fixed rotation bindings")
+        if not any(c["feature_ids"] for c in characters.values()):
+            raise RuntimeError("Terminal lane requires character portrait features")
         return characters
 
     def _measure(self, before):

@@ -16,6 +16,15 @@ class Wishes(unittest.TestCase):
         self.assertEqual([t["id"] for t in wish.plan("查创生队")["teams"]], [2])
         self.assertEqual(wish.plan("队伍12")["missing_ids"], [12])
 
+    def test_explicit_hotori_does_not_select_historical_iroi(self):
+        for name in ("浔", "Hotori"):
+            result = wish.plan(f"队伍2(零、九原、{name}、娜娜莉)11层上行测轴")
+            self.assertEqual(result["teams"], [])
+            self.assertIn("浔", result["characters"])
+            self.assertTrue(result["confirm_slots"])
+            self.assertFalse(any(r.endswith(" submit") for r in result["routes"]))
+        self.assertIn("伊洛伊", wish.plan("查队伍2历史")["teams"][0]["slots"])
+
     def test_request(self):
         result = wish.plan("查我的妮夏8级E倍率")
         self.assertEqual((result["skill"], result["level"]), ("e", 8))
