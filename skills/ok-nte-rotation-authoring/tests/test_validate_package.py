@@ -72,6 +72,54 @@ class Package(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "combat_plan"):
             vp.validate_package(self.path, check_hooks=True)
 
+    def test_factory_and_dispatch_bind_without_executing_source(self):
+        """An importable class may still fail at construction or on the first turn."""
+        for method in (
+            "__init__(self, task, index)",
+            "__init__(self, task, index, char_id, confidence, /)",
+            "__init__(self, task, index, *, extra, **kwargs)",
+            "__init__(self, task, *, index, char_id, confidence)",
+            "perform(self, context)",
+        ):
+            with self.subTest(method=method):
+                self.build(f"class ExampleRotation(BaseChar):\n    def {method}: pass")
+                with self.assertRaisesRegex(ValueError, method.split("(")[0]):
+                    vp.validate_package(self.path, check_hooks=True)
+
+        for args in ("*args, **kwargs", "task, index, /, *, char_id, confidence",
+                     "task, index, char_id='', confidence=1, extra=explode()"):
+            with self.subTest(args=args):
+                self.build(f"class ExampleRotation(Support):\n    def __init__(self, {args}): pass")
+                vp.validate_package(self.path, check_hooks=True)
+
+    def test_entry_is_called_without_arguments(self):
+        """Only a method actually bound as entry needs to accept a zero-argument call."""
+        for binding in ("plan.entry = self.burst", "return self.plan(entry=self.burst)"):
+            for signature in ("def burst(self, ctx)", "async def burst(self)"):
+                with self.subTest(binding=binding, signature=signature):
+                    self.build("class ExampleRotation(BaseChar):\n"
+                               f"    def combat_plan(self): {binding}\n    {signature}: pass")
+                    with self.assertRaisesRegex(ValueError, "burst"):
+                        vp.validate_package(self.path, check_hooks=True)
+        self.build("class ExampleRotation(BaseChar):\n"
+                   "    def combat_plan(self): plan.entry = self.burst\n"
+                   "    def burst(self, count=1): pass\n"
+                   "    def perform_entry(self, unused): pass")
+        vp.validate_package(self.path, check_hooks=True)
+        vp.validate_package(ROOT / "assets", check_hooks=True)
+
+    def test_workshop_installation_names(self):
+        """ZIP names must survive the Windows installation mapping."""
+        for names in (["_slot.py"], ["slot?.py"], ["Slot.py", "slot.py"]):
+            with self.subTest(names=names):
+                self.meta["slots"] = [dict(self.slot, index=i, file=n) for i, n in enumerate(names)]
+                with zipfile.ZipFile(self.path, "w") as archive:
+                    archive.writestr("team.json", json.dumps(self.meta))
+                    for name in names:
+                        archive.writestr(name, "class ExampleRotation(BaseChar): pass")
+                with self.assertRaisesRegex(ValueError, "external"):
+                    vp.validate_package(self.path)
+
     def test_archive_parity(self):
         self.build()
         with redirect_stdout(io.StringIO()):

@@ -5,7 +5,7 @@ from src.combat.planner import Planner, RoleProfile
 
 
 class ExampleRotation(BaseChar):
-    """进场优先终结技, 随后技能与普通攻击。"""
+    """普通入口先试终结技, 成功后普攻 0.8 秒并返回, 否则尝试技能。"""
 
     cn_name = "示例角色（轮转）"
     en_name = "Example (Rotation)"

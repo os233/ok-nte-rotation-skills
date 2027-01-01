@@ -8,6 +8,7 @@ import re
 import stat
 import zipfile
 import zlib
+from inspect import Parameter, Signature
 from pathlib import Path
 
 TOTAL = 2 * 1024**2
@@ -76,6 +77,67 @@ def _members(path):
     return read_directory(path) if path.is_dir() else read_zip(path)
 
 
+def _method_signature(args):
+    """Build a bindable signature from syntax alone, without evaluating defaults."""
+    params = []
+    positional = args.posonlyargs + args.args
+    required_count = len(positional) - len(args.defaults)
+    for i, arg in enumerate(positional):
+        kind = (Parameter.POSITIONAL_ONLY if i < len(args.posonlyargs)
+                else Parameter.POSITIONAL_OR_KEYWORD)
+        default = Parameter.empty if i < required_count else None
+        params.append(Parameter(arg.arg, kind, default=default))
+    if args.vararg:
+        params.append(Parameter(args.vararg.arg, Parameter.VAR_POSITIONAL))
+    for arg, value in zip(args.kwonlyargs, args.kw_defaults):
+        default = Parameter.empty if value is None else None
+        params.append(Parameter(arg.arg, Parameter.KEYWORD_ONLY, default=default))
+    if args.kwarg:
+        params.append(Parameter(args.kwarg.arg, Parameter.VAR_KEYWORD))
+    return Signature(params)
+
+
+def _entry_methods(plan):
+    """Recognize direct method bindings in combat_plan, not arbitrary helper names."""
+    for node in ast.walk(plan):
+        match node:
+            case ast.Assign(targets=[ast.Attribute(value=ast.Name(id="plan"), attr="entry")]):
+                values = [node.value]
+            case ast.Call(func=ast.Attribute(value=ast.Name(id="self"), attr="plan")):
+                values = [kw.value for kw in node.keywords if kw.arg == "entry"]
+            case _:
+                continue
+        for value in values:
+            if (isinstance(value, ast.Attribute) and isinstance(value.value, ast.Name)
+                    and value.value.id == "self"):
+                yield value.attr
+
+
+def _check_dispatch(target, name):
+    methods = {node.name: node for node in target.body
+               if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    callbacks = {"perform", "__init__"}
+    if "combat_plan" in methods:
+        callbacks.update(_entry_methods(methods["combat_plan"]))
+    for method, node in methods.items():
+        if method not in callbacks:
+            continue
+        if isinstance(node, ast.AsyncFunctionDef):
+            raise ValueError(f"{name}:{node.lineno} expected synchronous {method}")
+        static = any(
+            isinstance(d, ast.Name) and d.id == "staticmethod" for d in node.decorator_list
+        )
+        receiver = () if static else (None,)
+        signature = _method_signature(node.args)
+        try:
+            if method == "__init__":
+                signature.bind(*receiver, None, 0, char_id="", confidence=1)
+            else:
+                signature.bind(*receiver)
+        except TypeError as exc:
+            raise ValueError(f"{name}:{node.lineno} incompatible {method}: {exc}") from None
+
+
 def validate_package(path, *, check_hooks=False):
     return _validate_files(_members(Path(path)), check_hooks)
 
@@ -117,7 +179,9 @@ def _validate_files(files, check_hooks):
             name = required(slot, "file")
             check_member(name, 0, True)
             cls = required(slot, "class_name")
-            if not name.lower().endswith(".py") or name in sources:
+            if (not name.lower().endswith(".py") or name.startswith("_")
+                    or any(c in name for c in '<>"|?*')
+                    or name.casefold() in {source.casefold() for source in sources}):
                 raise ValueError("expected unique external .py file")
             if not cls.isidentifier() or keyword.iskeyword(cls):
                 raise ValueError("invalid class_name")
@@ -149,6 +213,7 @@ def _validate_files(files, check_hooks):
                         or any(isinstance(d, ast.Name) and d.id in ("staticmethod", "classmethod")
                                for d in node.decorator_list)):
                     raise ValueError(f"{name}:{node.lineno} invalid Planner hook {node.name}")
+            _check_dispatch(target, name)
     return meta
 
 
@@ -156,7 +221,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path)
     parser.add_argument("--json", action="store_true")
-    parser.add_argument("--check-hooks", action="store_true", help="Check public Planner signatures")
+    parser.add_argument(
+        "--check-hooks",
+        action="store_true",
+        help="Check Planner hooks, factory and turn signatures"
+    )
     parser.add_argument("--against", type=Path, help="Require identical manifest and source bytes")
     args = parser.parse_args(argv)
     try:

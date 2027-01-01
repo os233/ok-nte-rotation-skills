@@ -17,6 +17,8 @@ description: 批量查询异环角色主动与被动技能、各技能不同等�
 
 ## 继续迭代或解释现有手法
 
+先按[队伍加载与战斗入口](references/api_reference.md#队伍加载与战斗入口)确认本场槽位实际绑定的 `impl_id`，固定预设与自动匹配分别核对。仅有包名、队号或相同角色名时，保留绑定待核实。
+
 有宿主源码时先读目标版本 `src/char/BaseChar.py` 与 `docs/zh-CN/development/combat-planner.md` 的相关段落，再对照内置角色和实际绑定的外置实现，按[出招核查](references/api_reference.md#出招核查)走一遍成功与失败路径。只读过摘要或没有源码时标明未核实的部分。解释现有手法先给实际动作顺序和触发条件，再区分设计意图、日志证据和画面结算。仅复盘本地实现无需重新检索外部攻略。
 
 ## 第 0 步：写轴前调研
@@ -53,7 +55,7 @@ python scripts/validate_package.py $PackageZip --against $PackageDir --check-hoo
 
 两次检查之间只把清单和声明的源码放在 ZIP 根目录。检查器只做静态检查，无法确认运行时兼容性或代码安全。交付时列出宿主版本假设、槽位、动作顺序、失败分支、验证结果和未实测项。实机另按[测轴流程](../ok-nte-rotation-benchmark/SKILL.md)取得授权。
 
-交付前用 `--check-hooks` 检查声明类直接定义的同步实例方法。`describe_role`、`combat_plan`、`combat_policies` 只接收 self，`switch_in_guard` 共三个位置参数。允许继承缺省实现。`--against` 逐字节核对两边清单和源码，换行差异也会失败。静态编译在内存中完成，不执行包内代码。验包通过后记录版本、预设、唯一改动和基线 ID，再进入[测轴与验轴](../ok-nte-rotation-benchmark/SKILL.md)。
+交付前用 `--check-hooks` 检查声明类直接定义的同步实例方法。`describe_role`、`combat_plan`、`combat_policies` 只接收 self，`switch_in_guard` 共三个位置参数。允许继承缺省实现。另按工厂调用核对 `__init__` 能否接收两个位置参数及 `char_id`、`confidence` 关键字，并检查 `perform()` 和直接绑定的 `entry` 方法能否同步无参调用。`--against` 逐字节核对两边清单和源码，换行差异也会失败。静态编译在内存中完成，不执行包内代码。验包通过后记录版本、预设、唯一改动和基线 ID，再进入[测轴与验轴](../ok-nte-rotation-benchmark/SKILL.md)。
 
 ## 既有包审查与迁移
 

@@ -1,6 +1,14 @@
 # 当前 Planner API 速查
 
-权威来源是 `docs/zh-CN/development/combat-planner.md` 和 `src/char/BaseChar.py`。本文件只做快速索引；出现冲突时以权威来源为准。
+以目标宿主的实际调用和签名为准，对照 `docs/zh-CN/development/combat-planner.md`。下列入口核于上游 `8cd46ec3` 与开发版 `8093f0aa`。
+
+## 队伍加载与战斗入口
+
+1. `BaseCombatTask.load_chars() → _load_chars() → _load_team(count)`。先读 `CustomCharManager.get_team_selection()` 的 `fixed_slots` 和 `auto_match`。固定预设与自动匹配互斥。槽位有 `char_id` 或 `impl_id` 就直接采用，空槽才从同一帧裁图，`identify_char(...)` 返回 `(char_id, confidence)`，未认出为 `("", 0.0)`。
+2. 自动匹配用完整、无空值且不重复的角色 ID 集合比对预设，忽略顺序。只取一个有效实现覆盖数最多的预设，同分保留先遇到的方案。结果是 `{char_id: impl_id}`，没有覆盖时为 `{}`。勿拼接多个方案。
+3. `src/char/core/CharFactory.py` 的 `get_char_by_id(task, index, char_id, confidence=1, impl_id=None)` 接收槽位实现或匹配覆盖。仅 `impl_id is None` 时查角色默认实现。注册类按 `cls(task, index, char_id=char_id, confidence=confidence)` 构造，自定义出招表走 `CustomChar`，未知实现回退 `BaseChar`。旧的 `get_char_by_pos` 和 `get_char_by_impl_id` 已移除。核对本场 `chars` 中的实际实现，再分析动作。
+4. 队伍载入后 `combat_planner.reset(chars)` 调用长期策略，随后逐角色 `reset_state()`。`AutoCombatTask.run()` 与 `BaseCombatTask.combat_once()` 的循环均调用当前角色的 `perform()`。默认实现记录首次登场、处理入场与默认弧盘，再交给 `perform_current_char(self)`，正常返回后刷新冷却并切人。重写 `perform` 要单独核对这些行为。
+5. 仅开发版的 `combat_once` 还接受 `empty_bar_guard_seconds=0, no_bar_timeout=0`。前者关闭时不检查血条，开启时后者为 0 表示采用前者的三倍，负值关闭从未见血条的超时检查。上游入口和角色方法不接收这两个参数。
 
 ## 出招核查
 
@@ -30,7 +38,7 @@ def combat_policies(self):                   # 无参, reset 后调用, 发布�
 def switch_in_guard(self, from_char, has_intro):  # 返回 SwitchInGuard
 ```
 
-`describe_role()`、`combat_plan()`、评分条件、`switch_in_guard()` 和到期条件都不发布请求或发送输入。`combat_plan(context)` 这类带 context 的签名是旧兼容写法。
+`describe_role()`、`combat_plan()`、评分条件、`switch_in_guard()` 和到期条件都不发布请求或发送输入。`compatibility.adapt_character_hooks` 对 `combat_plan`、`combat_policies` 和 `switch_in_guard` 保留旧 context 适配。`describe_role` 不在该适配列表。新包一律按上面的签名写。
 
 ## RoleProfile 常用字段
 
@@ -48,7 +56,6 @@ def combat_plan(self):
     plan = self.plan()
     self.register_ultimate(plan)          # 终结技, ActionSlot.ULTIMATE
     self.register_skill(plan)             # 技能, ActionSlot.SKILL
-    self.register_arc(plan)               # 弧盘, 默认不主动切人
     plan.add(FieldClaim.high(reason="burst window"))
     plan.entry = self.perform_entry
     return plan
@@ -60,7 +67,9 @@ def perform_entry(self):
     self.click_skill()
 ```
 
-`register_skill` / `register_ultimate` / `register_arc` 支持 `name`、`tags`、`add_tags`、`reason`、`can_execute`、`priority_ready`。终结技和技能 helper 自带槽位与冷却检查；`priority_ready=False` 只取消切人评分资格，`can_execute=False` 才是硬禁止。
+示例与[模板](../assets/rotation_template.py)的普通入口相同。Q 成功后普攻并返回，只有 Q 返回假值才尝试 E。若没有成功的注册动作，也没有让出回合或被协作请求阻断，Planner 才可能用剩余站场预算补普攻。不要把 `max_field_time` 当成整个 entry 的硬超时。
+
+`register_skill`、`register_ultimate`、`register_arc` 和 `plan.register` 都写入计划并返回 `None`。首个参数之后仅用关键字。`can_execute` 和 `priority_ready` 传无参函数或 `None`，勿直接传布尔值。前者返回假值会阻止执行和评分，后者返回假值仅排除切人评分。E/Q 的注册 helper 还会先检查技能是否就绪，额外条件无法放宽此门槛。弧盘默认 `priority_ready=lambda: False`。
 
 复合动作使用 `plan.register()`，并显式给出 `slot`、`tags`、条件：
 
@@ -81,7 +90,9 @@ plan.register(
 - 注册动作返回 `True` / `False` / `None` / `ActionResult`。`False` 表示失败；需要判断时显式返回布尔值。
 - 参数写在调用处，方法参数需有默认值；同一技能两种形态写成两个方法。
 
-`click_ultimate()`、`click_skill()`、`click_arc()` 分别执行终结技、角色技能、弧盘，实际按键取决于宿主映射。`register_arc()` 不会自动设置 `planner_handles_arc = True`，需要接管默认弧盘行为时显式设置并检查是否重复触发。
+- `click_ultimate(send_click=True, wait_if_no_cd=0)` 受本场 `use_ultimate` 控制。开发版在已就绪但战斗状态不确定时最多等待 8 秒，守卫超时只退出等待，调用者仍继续尝试。上游没有这段 8 秒上限。
+- `click_skill(down_time=0.05, post_sleep=0, send_click=True, time_out=0)` 的 0 使用宿主默认 15 秒。E/Q 的尝试超时会走 `raise_not_in_combat`。正常布尔返回描述 helper 判定，命中与伤害另验。
+- `click_arc()` 转发 `send_arc_key()` 的结果。`register_arc(plan)` 不会设置 `planner_handles_arc = True`。接管弧盘时显式设置该标志，并把动作放进实际执行的入口。
 
 `plan.entry` 指向编排函数，可以自然结束或提前返回，不能用它的返回值判断每一步是否成功。注册动作的 `None` 按新接口视为成功，`ActionResult` 携带显式结果。供 `if` 判断的辅助函数应在所有分支返回明确的布尔值。
 
@@ -105,11 +116,12 @@ self.combat_context.request_route(
 - `a.click_skill` 表示切到 A 后按默认参数调用该方法；传角色对象表示完整一轮 entry。
 - `action` / `reaction` 默认必需；`optional=True` 时不可用或失败则跳过整步。
 - 新路线在当前 entry 返回后才启用，不打断发布者后续代码；后发布的路线替换前面的路线。
-- `return_to_source=True` 让路线完成后优先切回发布者。
+- `request_route` 默认 `until=None, return_to_source=False, timeout=None`。`timeout` 是非负秒数，只能按关键字传，与 `until` 互斥。`return_to_source=True` 在完成后给发布者普通切人评分加分，仍需满足切入条件。
 
 保留与窗口：
 
 ```python
+context = self.combat_context
 context.reserve_actions(
     [Planner.Reserve.action(teammate, slot=Planner.ActionSlot.SKILL)],
     until=self.is_record_expire,
@@ -126,7 +138,7 @@ self.record_window = window
 - `until` 必填，可用 `Planner.NEVER_EXPIRES`；永久保留不接受 `on_finish`。
 - 窗口到期会结束尚未完成的子路线和保留；到期后追加非空请求会报错。
 
-其他请求：`context.request_switch(char)`、`context.request_role(role)`、`context.request_tags(tags, count=2)`。路线和请求返回 handle，可用 `on_fulfilled` / `on_failed` / `on_expired` 订阅回调。
+其他请求：`context.request_switch(char)`、`context.request_role(role)`、`context.request_tags(tags, count=2)`。`request_tags` 的 `count` 默认 1。空路线或空保留返回 `None`。发布后取得 handle 才可用 `on_fulfilled` / `on_failed` / `on_expired` 订阅回调。
 
 入场诉求用 `plan.add(FieldClaim.high(...))`；严格诉求用 `FieldClaim.strict(...)` 要求下一次调度优先切入。`FieldClaim` 可带 `expected_entry=ExpectedEntry(slot=...)` 指定优先动作。Planner 也会自动为本场最久未登场且可切入的单一队友按时长升级普通 `FieldClaim`（以 `last_switch_time` 或开战时间为基准：10 秒 `low`、20 秒 `normal`、30 秒 `high`）；仅具备可参与切人评分的动作、站场兜底或显式 `FieldClaim` 的队友才参与该加分。
 
@@ -150,4 +162,6 @@ self.record_window = window
 
 ZIP 和解压总量各最多 2 MiB，最多 5 个文件。仅包含 UTF-8 的 `team.json`（最多 64 KiB）和每个 external 槽位声明的 UTF-8 Python 文件（每个最多 512 KiB）。额外的 `common.py` 或缓存会导致实际集合与声明不一致。
 
-[示例](../assets/team.json)使用 `format_version` 1、非空 name 和 author、无多余前导零的 major.minor.patch 版本。slots 有 1–4 项，index 为互异的 0–3。builtin 使用 `builtin:` 开头的 impl_id。external 独占一个根目录 .py，class_name 为合法标识符且对应顶层类。用 [validate_package.py](../scripts/validate_package.py) 校验后仍需审查源码，导入会执行代码。
+[示例](../assets/team.json)使用 `format_version` 1、非空 name 和 author、无多余前导零的 major.minor.patch 版本。slots 有 1–4 项，index 为互异的 0–3。builtin 使用 `builtin:` 开头的 impl_id。external 独占一个根目录 .py。按 `WorkshopInstallation.from_dict`，文件名不得以 `_` 或点开头，不含 Windows 禁用字符，忽略大小写后仍唯一。运行时 `CharRegistry` 要求每个文件恰有一个本模块定义的 `BaseChar` 子类，类名要与 `class_name` 完全一致。安装后按目录和文件主名的小写形式生成 `external:目录/文件主名`，映射槽位的 `char_id` 初始为空，不能据此推定已自动匹配。
+
+`--check-hooks` 只核对声明类直接定义的方法。对 `plan.entry = self.method` 和 `self.plan(entry=self.method)` 检查同步无参调用，对构造器按工厂实参绑定，不求值默认表达式。继承、动态绑定、实际注册和返回值仍需另核。用 [validate_package.py](../scripts/validate_package.py) 校验后仍需审查源码，导入会执行代码。
