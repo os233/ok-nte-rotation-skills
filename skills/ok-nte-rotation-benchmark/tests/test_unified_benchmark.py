@@ -478,7 +478,7 @@ class UnifiedBenchmarkTests(unittest.TestCase):
         self.assertEqual(len(traces), 6)
 
     def test_terminal_loadout_conflict_aborts_fast_without_reset(self):
-        body_full = "检测到已通关阵容的弧盘或空幕发生变动，需进行调整角色或重置该关。"
+        body_full = "检测到已通关阵容的弧盘或空幕发生变动\uff0c需进行调整角色或重置该关。"
         btns_full = "调整弧盘或空幕重置并继续挑战"
 
         class Host:
@@ -1127,7 +1127,7 @@ class UnifiedBenchmarkTests(unittest.TestCase):
         self.assertTrue(task._settlement_verified)
 
     def test_loadout_conflict_message_distinguishes_cross_lane_vs_unreset_target(self):
-        body_full = "检测到已通关阵容的弧盘或空幕发生变动，需进行调整角色或重置该关。"
+        body_full = "检测到已通关阵容的弧盘或空幕发生变动\uff0c需进行调整角色或重置该关。"
         btns_full = "调整弧盘或空幕重置并继续挑战"
 
         class Host:

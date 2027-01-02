@@ -243,10 +243,10 @@ class Task(TracklessRealmTask):
         if not TracklessRealmTask.ensure_preset_formation(self, lines=(line,)):
             if self._current_records.get(line) is not None and not self._reset_done.get(line):
                 raise RuntimeError(
-                    f"{line} 未重置且现有阵容与预设队伍{preset}不一致，尝试换队未通过；"
-                    "可能因未重置被锁定或角色被其他行线占用，已中止且未执行重置"
+                    f"{line} 未重置且现有阵容与预设队伍{preset}不一致\uff0c尝试换队未通过\uff1b"
+                    "可能因未重置被锁定或角色被其他行线占用\uff0c已中止且未执行重置"
                 )
-            raise RuntimeError(f"{line} 套用预设队伍{preset}失败，已中止")
+            raise RuntimeError(f"{line} 套用预设队伍{preset}失败\uff0c已中止")
         if not self._terminal_selected() or not self._line_is_full(line):
             return False
         self._formation_actions[line] = f"applied_preset_{preset}"
@@ -491,18 +491,18 @@ class Task(TracklessRealmTask):
         if other_cleared:
             self.log_error(
                 "终点站开战被弧盘/空幕占用弹窗拦截：检测到已通关阵容"
-                f"（含其他路线：{'、'.join(other_cleared)}）的角色/弧盘/空幕变动或占用，"
-                "请在游戏内调整弧盘或空幕，或在获准后使用 --reset-lane all 重置冲突路线（未执行重置）"
+                f"（含其他路线：{'、'.join(other_cleared)}）的角色/弧盘/空幕变动或占用\uff0c"
+                "请在游戏内调整弧盘或空幕\uff0c或在获准后使用 --reset-lane all 重置冲突路线（未执行重置）"
             )
         elif target_cleared:
             self.log_error(
-                "终点站未重置开战被拦截：检测到已通关阵容的弧盘或空幕发生变动，"
-                "请在游戏内调整弧盘或空幕，或在获准后重置该关（未执行重置）"
+                "终点站未重置开战被拦截：检测到已通关阵容的弧盘或空幕发生变动\uff0c"
+                "请在游戏内调整弧盘或空幕\uff0c或在获准后重置该关（未执行重置）"
             )
         else:
             self.log_error(
-                "终点站开战被弧盘/空幕占用弹窗拦截：检测到已通关阵容的弧盘或空幕发生变动，"
-                "请在游戏内调整弧盘或空幕，或在获准后重置冲突路线（未执行重置）"
+                "终点站开战被弧盘/空幕占用弹窗拦截：检测到已通关阵容的弧盘或空幕发生变动\uff0c"
+                "请在游戏内调整弧盘或空幕\uff0c或在获准后重置冲突路线（未执行重置）"
             )
         raise RoundAbort("station loadout conflict")
 
