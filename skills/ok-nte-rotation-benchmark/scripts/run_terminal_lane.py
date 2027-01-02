@@ -193,6 +193,38 @@ class Task(TracklessRealmTask):
     def ensure_main(self, *args, **kwargs):
         return True
 
+    def _load_team(self, count: int):
+        overrides = (getattr(self, "_benchmark_overrides", None) or {}).get(self._rotation_line)
+        if not overrides or self._rotation_line != self._target:
+            return super()._load_team(count)
+        manager = CustomCharManager()
+        if manager.get_team_selection()["fixed_slots"]:
+            raise RuntimeError("fixed team changed")
+        from ok import safe_get
+        from src.char.core.CharFactory import get_char_by_id, get_char_feature_by_pos, identify_char
+
+        frame = self.frame
+        members = []
+        for index in range(count):
+            crop, _, _ = get_char_feature_by_pos(self, index, frame=frame, scale_box=1.1)
+            char_id, confidence = identify_char(self, manager, crop, safe_get(self.chars, index))
+            members.append((char_id, confidence))
+        expected_order = [
+            row["char_id"] for row in (getattr(self, "_benchmark_teams", None) or {}).get(self._target, ())
+        ]
+        identified = [cid for cid, _ in members]
+        if (
+            count != len(overrides)
+            or len(set(identified)) != len(overrides)
+            or set(identified) != set(overrides)
+            or (expected_order and identified != expected_order)
+        ):
+            raise RuntimeError("in-game lane roster differs from in-memory rotation plan")
+        return [
+            get_char_by_id(self, index, char_id, confidence, impl_id=overrides[char_id])
+            for index, (char_id, confidence) in enumerate(members)
+        ]
+
     def run(self):
         if LANE_PLAN is None:
             raise RuntimeError("Use workflow.py lane to select a single lane")
@@ -225,6 +257,7 @@ class Task(TracklessRealmTask):
             self._smart_enemies = {}
             self._smart_casualties = set()
             self._durations = []
+            self._benchmark_overrides = {}
             NTEOneTimeTask.run(self)
             self.start_rounds()
             before = self._open_terminal()
@@ -238,3 +271,4 @@ class Task(TracklessRealmTask):
         finally:
             self.config = original
             self._terminal_line = self._station_rows = self._combat_executor = None
+            self._benchmark_overrides = None

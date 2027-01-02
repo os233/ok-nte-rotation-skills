@@ -12,6 +12,7 @@ from pathlib import Path
 ACTION = re.compile(r"planner action (.+?) -> (.+?), tags \[(.*?)\]")
 ROUTE = re.compile(r"strict route (?:deadline )?(locked|fulfilled|expired|failed|target dead)\b")
 LEVEL = re.compile(r"^.*?\b(ERROR|WARNING)\b[\s:\]-]*(.*)")
+LOG_TIMESTAMP = re.compile(r"^(?:\d{4}-\d{2}-\d{2}[ T])?\d{2}:\d{2}:\d{2}(?:[.,]\d+)?\s")
 HUD = re.compile(r"\bhud_(?:timer_)?(first|last)=(\d{1,2}:\d{2})", re.IGNORECASE)
 ELAPSED = re.compile(r"\belapsed(?:_sec)?=(\d+(?:\.\d+)?)")
 CATEGORIES = ("arc", "skill", "ultimate", "field_time", "other", "total")
@@ -105,6 +106,23 @@ def redact(message):
     return re.sub(r"\b(?:sk-|gh[pousr]_|github_pat_|eyJ)[\w.-]+", "<REDACTED>", message)
 
 
+def task_log_lines(stream):
+    """Skip logging.handleError output, resuming at the next record if truncated."""
+    in_error = False
+    for line in stream:
+        if line.strip() == "--- Logging error ---":
+            in_error = True
+            continue
+        if in_error:
+            if line.startswith("Arguments:"):
+                in_error = False
+                continue
+            if not LOG_TIMESTAMP.match(line):
+                continue
+            in_error = False
+        yield line
+
+
 def collect_diagnostics(line, alerts, switches):
     if "PostMessage failed" in line and "(5," in line:
         alerts["input_access_denied"] += 1
@@ -160,7 +178,7 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
     categories = defaultdict(Counter)
     source = path.open(encoding="utf-8-sig", errors="replace") if available else nullcontext(())
     with source as stream:
-        for line in stream:
+        for line in task_log_lines(stream):
             collect_diagnostics(line, alerts, switches)
             if event := re.search(r"HUD_TIMER_(OUTLIER|OUT_OF_RANGE|REANCHOR)=", line):
                 diagnostics[event[1].lower()] += 1
@@ -305,6 +323,9 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
         elapsed_sec = None
     created, finished = status.get("created_at"), status.get("finished_at")
     wall = None if created is None or finished is None else round(finished - created, 2)
+    before = result.get("lower_avatar_slots_before")
+    after = result.get("lower_avatar_slots")
+    comparable = before is not None and after is not None
     return {
         "run_id": status.get("run_id", directory.name),
         "status": status.get("state", status.get("status")),
@@ -319,7 +340,10 @@ def summarize(directory, include_excerpts=False, *, require_id=False):
         "station": result.get("station"),
         "upper_team": result.get("upper_team"),
         "lower_team": result.get("lower_team"),
-        "lower_avatar_slots": result.get("lower_avatar_slots"),
+        "lower_avatar_slots_before": before,
+        "lower_avatar_slots": after,
+        "lower_avatar_slots_changed": before != after if comparable else None,
+        "lower_avatar_count_decreased": len(after) < len(before) if comparable else None,
         "poll_interval": result.get("poll_interval"),
         "combat_timeout": result.get("combat_timeout"),
         "exited_to_platform": result.get("exited_to_platform"),
@@ -380,6 +404,12 @@ def display(data):
     print(f"elapsed_sec: {_fmt(data['elapsed_sec'])} / mcp_wall_sec: {_fmt(data['mcp_wall_sec'])}")
     if data.get("exit_sec") is not None:
         print(f"exit_sec: {data['exit_sec']} / exited_to_platform: {data['exited_to_platform']}")
+    if data["mode"] == "upper":
+        print(
+            f"lower slots: {_fmt(data['lower_avatar_slots_before'])} -> "
+            f"{_fmt(data['lower_avatar_slots'])}, changed={_fmt(data['lower_avatar_slots_changed'])}, "
+            f"count_decreased={_fmt(data['lower_avatar_count_decreased'])}"
+        )
     if "halves" not in data:
         print(f"LOADED_CHARS: {_fmt(data['loaded_chars'])}")
         print(f"entry_sec: {_fmt(data.get('entry_sec'))}")

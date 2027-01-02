@@ -2,8 +2,6 @@
 
 import os
 
-from rotation_guard import arm_benchmark, capture_rotation, rotation_receipt
-
 from ok_import.trackless_realm.trackless_realm import (
     PRESET_MAX_TEAM,
     PRESET_MIN_TEAM,
@@ -11,6 +9,13 @@ from ok_import.trackless_realm.trackless_realm import (
     ROUTE_STATION_COUNT,
     RoundAbort,
     TracklessRealmTask,
+)
+from rotation_guard import (
+    arm_benchmark,
+    benchmark_setting,
+    capture_rotation,
+    half_presets,
+    rotation_receipt,
 )
 from src.events import communicate
 from src.sound_trigger.SoundCombatContext import SoundCombatContext
@@ -58,19 +63,6 @@ class _Half:
             "loaded_chars": self.loaded,
             "hud_samples_tail": self.tail,
         }
-
-
-def _setting(key, default, low, high, convert=int):
-    name = "OK_NTE_BENCH_" + key
-    raw = os.getenv(name, str(default))
-    message = f"{name} must be {convert.__name__} in [{low}, {high}]"
-    try:
-        value = convert(raw)
-    except ValueError:
-        raise ValueError(message) from None
-    if not low <= value <= high:
-        raise ValueError(message)
-    return value
 
 
 class _CombatExecutorView:
@@ -286,24 +278,14 @@ class Task(TracklessRealmTask):
     def run(self):
         if os.getenv("OK_NTE_BENCH_ALLOW_LEAVE_STATION", "0") not in ("0", "1"):
             raise ValueError("OK_NTE_BENCH_ALLOW_LEAVE_STATION must be 0 or 1")
-        station = _setting("STATION", 12, 1, ROUTE_STATION_COUNT[ROUTE_SPECIAL])
+        station, team, lower_team = half_presets(
+            "full", BENCHMARK_PLAN, EXPECTED_PRESETS,
+            ROUTE_STATION_COUNT[ROUTE_SPECIAL], PRESET_MIN_TEAM, PRESET_MAX_TEAM,
+        )
         if station == 12 and hasattr(TracklessRealmTask, "_run_terminal"):
             raise ValueError("Three-lane terminal requires independent records, not a half run")
-        team = _setting("UPPER_TEAM", 3, PRESET_MIN_TEAM, PRESET_MAX_TEAM)
-        lower_team = _setting("LOWER_TEAM", 2, PRESET_MIN_TEAM, PRESET_MAX_TEAM)
-        timeout = _setting("COMBAT_TIMEOUT", 360, 1, 600)
-        interval = _setting("POLL_INTERVAL", 2.0, 0.3, 60, float)
-        if lower_team == team:
-            raise ValueError(
-                f"OK_NTE_BENCH_LOWER_TEAM must be {PRESET_MIN_TEAM}-{PRESET_MAX_TEAM} "
-                "and different from upper"
-            )
-
-        if EXPECTED_PRESETS is not None:
-            if EXPECTED_PRESETS != (station, team, lower_team):
-                raise ValueError("MCP station or team differs from submitted plan")
-            if os.getenv("OK_NTE_BENCH_ALLOW_LEAVE_STATION", "0") != "0":
-                raise ValueError("Guarded submission cannot abandon an existing challenge")
+        timeout = benchmark_setting("COMBAT_TIMEOUT", 360, 1, 600)
+        interval = benchmark_setting("POLL_INTERVAL", 2.0, 0.3, 60, float)
         arm_benchmark(self, BENCHMARK_PLAN)
         original = self.config
         temporary = {

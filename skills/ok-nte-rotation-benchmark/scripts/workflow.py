@@ -17,13 +17,24 @@ from statistics import mean, median
 from rotation_guard import (
     LANE_NAMES,
     MissingPortrait,
+    RotationResolutionError,
     fingerprint,
     resolve_rotations,
+    resolve_unified_rotations,
     rotation_verified,
 )
 from summarize_benchmark import compare, group_sources, seconds, source_id, summarize
 
 DEFAULT_ROLLBACK_SECONDS = 5
+
+
+class SubmissionIssue(ValueError):
+    """A blocked dispatch or a receipt that needs independent verification."""
+
+    def __init__(self, message, *, blocked=False, candidate=None):
+        super().__init__(message)
+        self.blocked = blocked
+        self.candidate = candidate
 
 
 def run_id(value):
@@ -52,6 +63,13 @@ def mcp(args, *parts, environment=None):
     if process.returncode == 2 and parts[0] in ("close", "focus-report", "login", "game"):
         return data
     if process.returncode and parts[0] not in ("wait", "start"):
+        if parts[0] == "run-task" and getattr(args, "command", None) in ("submit", "lane", "run"):
+            if (process.returncode == 2 and data.get("blocked") is True
+                    and data.get("submitted") is False and not data.get("run_id")):
+                raise SubmissionIssue("submission blocked; check guide and records", blocked=True)
+            if data.get("error") == "unconfirmed_submission" and data.get("candidate_run_id"):
+                raise SubmissionIssue("verify original record ownership",
+                                      candidate=run_id(data["candidate_run_id"]))
         permissions = data.get("input_permissions")
         if permissions and not permissions["ready"]:
             raise ValueError("input permissions unconfirmed: " + permissions.get(
@@ -65,19 +83,24 @@ def mcp(args, *parts, environment=None):
     return data
 
 
-def idle(args, *extra):
+def idle(args, *extra, preflight_latest=None):
     result = mcp(args, "assert-idle", "--check-mcp", *extra)
     if result.get("idle") is not True or result.get("mcp_reachable") is not True:
         raise ValueError("MCP not confirmed idle")
-    if getattr(args, "expected_latest", None) is not None:
-        if "latest_run" not in result or latest_id(result) != args.expected_latest:
+    for expected in (preflight_latest, getattr(args, "expected_latest", None)):
+        if expected is not None and latest_id(result) != expected:
             raise ValueError("MCP records changed since handoff; inspect guide before submitting")
+    start = getattr(args, "expected_start", None)
+    if start is not None and result["connection"].get("process_start_time") != start:
+        raise ValueError("MCP instance start changed during idle check")
     return result["connection"]["pid"]
 
 
 def latest_id(runs):
-    latest = runs.get("latest_run")
-    return run_id(latest["run_id"]) if latest else "."
+    if not isinstance(runs, dict) or "latest_run" not in runs:
+        raise ValueError("missing latest MCP record evidence")
+    latest = runs["latest_run"]
+    return "." if latest is None else run_id(latest["run_id"])
 
 
 def check_team_loader(project):
@@ -259,17 +282,208 @@ def lane_plan(args):
     check_team_loader(args.project)
     if args.reset_lane is not None and args.reset_lane != args.lane:
         raise ValueError("reset-lane must match the selected lane")
+    rotation = getattr(args, "rotation", None)
+    if rotation is not None:
+        if not isinstance(rotation, str) or not rotation.strip() or rotation.strip() == "未绑定":
+            raise ValueError("invalid lane rotation preset")
+        rotation = rotation.strip()
     if args.execute and (not args.expected_pid or not args.expected_latest):
         raise ValueError("lane execution requires expected-pid and expected-latest from preflight")
     version, digest = lane_plugin(args.project)
-    return {
+    details = {
         "mode": "lane", "station": 12, "lane": args.lane,
         "reset_lane": args.reset_lane, "plugin_version": version,
         "plugin_sha256": digest,
     }
+    if rotation is not None:
+        details["lane_rotation"] = rotation
+    return details
+
+
+def station_layout(project, station):
+    plugin_dir = project / "ok_import/trackless_realm"
+    plugin = plugin_dir / "trackless_realm.py"
+    if not plugin.is_file():
+        raise ValueError("trackless_realm plugin missing")
+    raw = plugin.read_bytes()
+    text = raw.decode("utf-8-sig")
+    required = (
+        b"def _check_station_team(",
+        b"def _benchmark_portraits_match(",
+        b"def ensure_route_panel(",
+        b"def ensure_preset_formation(",
+    )
+    if not all(marker in raw for marker in required):
+        raise ValueError("update plugin for unified benchmark checks")
+    match = re.search(r"ROUTE_STATION_COUNT\s*=\s*\{[^}]*ROUTE_SPECIAL\s*:\s*(\d+)", text)
+    total = int(match[1]) if match else 12
+    if not 1 <= station <= total:
+        raise ValueError(f"station must be in 1..{total}")
+    has_terminal = bool(
+        re.search(r"(?m)^\s*def _run_terminal\(", text)
+        and re.search(r"(?m)^\s*def _challenge_terminal_line\(", text)
+    )
+    digest = hashlib.sha256(raw).hexdigest()
+    if station == total and has_terminal:
+        manifest = plugin_dir / "manifest.json"
+        if not manifest.is_file():
+            raise ValueError("three-lane plugin manifest missing")
+        version = json.loads(manifest.read_bytes())["version"]
+        if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+            raise ValueError("three-lane plugin required")
+        return {"station_kind": "terminal", "total_stations": total, "plugin_version": version, "plugin_sha256": digest}
+    return {"station_kind": "two_half", "total_stations": total, "plugin_version": None, "plugin_sha256": digest}
+
+
+def _clean_optional_rotation(value):
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip() or value.strip() == "未绑定":
+        raise ValueError("invalid rotation preset")
+    return value.strip()
+
+
+def _clean_optional_version(value):
+    if value is None:
+        return None
+    if not re.fullmatch(r"v?\d+(\.\d+){1,3}", value):
+        raise ValueError("invalid requested rotation version")
+    return value
+
+
+def unified_plan(args):
+    check_team_loader(args.project)
+    station = args.station if args.station is not None else 12
+    scope = args.scope or "single"
+    layout = station_layout(args.project, station)
+    kind = layout["station_kind"]
+    if not 0.3 <= args.poll_interval <= 60 or not 1 <= args.combat_timeout <= 600:
+        raise ValueError("invalid poll interval or combat timeout")
+
+    raw_resets = getattr(args, "reset_lane", None) or ()
+    expanded_resets = []
+    for item in raw_resets:
+        if item == "all":
+            expanded_resets.extend(LANE_NAMES)
+        else:
+            expanded_resets.append(item)
+    reset_set = set(expanded_resets)
+    if any(r not in LANE_NAMES for r in reset_set):
+        raise ValueError("invalid reset-lane")
+    reset_lanes = [side for side in LANE_NAMES if side in reset_set]
+    if kind == "two_half" and reset_lanes:
+        raise ValueError("reset-lane is only supported on three-lane terminal stations")
+
+    if scope == "all":
+        if getattr(args, "lane", None) is not None:
+            raise ValueError("--scope all does not accept --lane")
+        if getattr(args, "preset", None) is not None or getattr(args, "roster", None):
+            raise ValueError("--scope all uses per-line preset and roster options")
+        if getattr(args, "rotation", None) is not None or getattr(args, "version", None):
+            raise ValueError("--scope all uses per-line rotation and version options")
+        if kind == "terminal":
+            mode = "terminal_all"
+            lanes = ["upper", "middle", "lower"]
+            presets_by_side = {"upper": args.upper, "middle": args.middle, "lower": args.lower}
+            if any(p is None for p in presets_by_side.values()) or len(set(presets_by_side.values())) != 3:
+                raise ValueError("three-lane full run requires distinct --upper, --middle and --lower")
+            upper_team, middle_team, lower_team = args.upper, args.middle, args.lower
+        else:
+            mode = "full"
+            lanes = ["upper", "lower"]
+            if args.middle is not None or args.middle_roster or args.middle_rotation or args.middle_version:
+                raise ValueError("two-half station does not accept middle-line options")
+            if args.upper is None or args.lower is None or args.upper == args.lower:
+                raise ValueError("full requires distinct --upper and --lower")
+            presets_by_side = {"upper": args.upper, "lower": args.lower}
+            upper_team, middle_team, lower_team = args.upper, None, args.lower
+        rosters = {LANE_NAMES[s]: getattr(args, f"{s}_roster", None) for s in lanes}
+        requested_rotations = {
+            LANE_NAMES[s]: _clean_optional_rotation(getattr(args, f"{s}_rotation", None))
+            for s in lanes
+            if getattr(args, f"{s}_rotation", None) is not None
+        }
+        versions = {
+            LANE_NAMES[s]: _clean_optional_version(getattr(args, f"{s}_version", None))
+            for s in lanes
+            if getattr(args, f"{s}_version", None) is not None
+        }
+        if not set(reset_lanes) <= set(lanes):
+            raise ValueError("reset-lane must belong to target lanes")
+    else:
+        target_side = getattr(args, "lane", None) or "upper"
+        if kind == "two_half" and target_side != "upper":
+            raise ValueError("two-half single run supports upper lane only")
+        line_preset = getattr(args, target_side, None)
+        if args.preset is not None and line_preset is not None and args.preset != line_preset:
+            raise ValueError("conflicting preset options for selected lane")
+        chosen_preset = args.preset if args.preset is not None else line_preset
+        if chosen_preset is None:
+            raise ValueError("single run requires --preset or lane preset")
+        line_roster = getattr(args, f"{target_side}_roster", None)
+        if args.roster and line_roster and list(args.roster) != list(line_roster):
+            raise ValueError("conflicting roster options for selected lane")
+        chosen_roster = args.roster or line_roster
+        line_rotation = getattr(args, f"{target_side}_rotation", None)
+        if args.rotation is not None and line_rotation is not None and args.rotation != line_rotation:
+            raise ValueError("conflicting rotation options for selected lane")
+        chosen_rotation = _clean_optional_rotation(args.rotation if args.rotation is not None else line_rotation)
+        line_version = getattr(args, f"{target_side}_version", None)
+        if args.version is not None and line_version is not None and args.version != line_version:
+            raise ValueError("conflicting version options for selected lane")
+        chosen_version = _clean_optional_version(args.version if args.version is not None else line_version)
+        lanes = [target_side]
+        presets_by_side = {target_side: chosen_preset}
+        if kind == "terminal":
+            mode = "lane"
+            upper_team = chosen_preset if target_side == "upper" else None
+            middle_team = chosen_preset if target_side == "middle" else None
+            lower_team = chosen_preset if target_side == "lower" else None
+        else:
+            mode = "upper"
+            config = args.project / "configs/AutoCombatTask.json"
+            settings = json.loads(config.read_text("utf-8-sig"))
+            if not isinstance(settings, dict) or settings.get("_enabled") is not False:
+                raise ValueError("AutoCombatTask must be disabled before single-half testing")
+            upper_team = chosen_preset
+            middle_team = None
+            lower_team = args.lower
+            if lower_team is not None and lower_team == upper_team:
+                raise ValueError("lower preset must differ from upper")
+        rosters = {LANE_NAMES[target_side]: chosen_roster}
+        requested_rotations = {LANE_NAMES[target_side]: chosen_rotation} if chosen_rotation else {}
+        versions = {LANE_NAMES[target_side]: chosen_version} if chosen_version else {}
+
+    if args.execute and (not args.expected_pid or not args.expected_latest):
+        raise ValueError("execution requires expected-pid and expected-latest from preflight")
+
+    details = {
+        "unified": True,
+        "station_kind": kind,
+        "scope": scope,
+        "mode": mode,
+        "station": station,
+        "lanes": lanes,
+        "lane": lanes[0] if scope == "single" else None,
+        "presets": {LANE_NAMES[s]: p for s, p in presets_by_side.items()},
+        "upper_team": upper_team,
+        "middle_team": middle_team,
+        "lower_team": lower_team,
+        "reset_lanes": reset_lanes,
+        "allow_leave_station": bool(getattr(args, "allow_leave_station", False)),
+        "plugin_version": layout["plugin_version"],
+        "plugin_sha256": layout["plugin_sha256"],
+        "combat_timeout": args.combat_timeout,
+        "poll_interval": args.poll_interval,
+        "requested_rotations": requested_rotations,
+        "versions": versions,
+    }
+    return {**details, **resolve_unified_rotations(args.project, details, rosters)}
 
 
 def local_plan(args):
+    if getattr(args, "command", None) == "run":
+        return unified_plan(args)
     if getattr(args, "command", None) == "lane":
         details = lane_plan(args)
     else:
@@ -307,19 +521,109 @@ def preflight(args):
     ready = mcp(args, "preflight", "--check-mcp", "--target-exe", "HTGame.exe")
     if ready.get("ready_for_baseline") is not True or ready.get("mcp_reachable") is not True:
         raise ValueError("MCP preflight failed")
-    if ready.get("input_permissions", {}).get("ready") is not True:
+    permissions = ready.get("input_permissions")
+    if not isinstance(permissions, dict) or permissions.get("ready") is not True:
         raise ValueError("target permission check missing or failed")
-    pid = idle(args)
-    if not pid or pid != ready["connection"]["pid"]:
+    latest = latest_id(ready.get("runs"))
+    pid = idle(args, preflight_latest=latest)
+    if type(pid) is not int or pid <= 0 or pid != ready["connection"]["pid"]:
         raise ValueError("MCP instance changed")
-    latest = latest_id(ready.get("runs", {}))
+    start = getattr(args, "expected_start", None)
+    if start is not None and (not math.isfinite(start) or start <= 0
+                              or ready["connection"].get("process_start_time") != start):
+        raise ValueError("MCP instance start differs from handoff")
     return {
         "plan_id": fingerprint((pid, latest, details)),
+        **({"upper11_tool": ready["upper11_tool"]} if getattr(args, "command", None) == "skyreach-upper"
+           and ready.get("upper11_tool") == "submit_upper11" else {}),
         "pid": pid,
         "latest_id": latest,
-        "input_permissions": ready.get("input_permissions"),
+        "input_permissions": permissions,
         "focus_monitor": True,
         **details,
+    }
+
+
+UPPER11_ROSTER = ("零", "九原", "浔", "娜娜莉")
+UPPER11_CLASSES = ("ZeroUpper11", "JiuyuanUpper11", "HotoriUpper11", "NanallyUpper11")
+UPPER11_IMPL = tuple("external:zjhn11/" + name.removesuffix("Upper11").lower()
+                     for name in UPPER11_CLASSES)
+UPPER11_PLUGIN = "5899e87701842f42dbbe6150119184989febb8841027abd397a440699cfe3b69"
+
+
+def upper11_identity(plan, start, game_pid):
+    return fingerprint(("skyreach-upper", plan["plan_id"], start, game_pid))
+
+
+def upper11_plan(project, pid, start, game_pid, latest):
+    """Rebuild the sole native operation from trusted host state, never a client plan."""
+    args = argparse.Namespace(project=project, mode="upper", station=11, upper=2, lower=None,
+                              upper_roster=UPPER11_ROSTER, upper_version="1.0.0")
+    details = local_plan(args)
+    rows = details["teams"]["上行线"]
+    manifest = project / "ok_import/trackless_realm/manifest.json"
+    if (details["plugin_sha256"] != UPPER11_PLUGIN
+            or json.loads(manifest.read_bytes())["version"] != "1.0.21"
+            or not details["selections"]["上行线"]["binding"]
+            or tuple(row["impl_id"] for row in rows) != UPPER11_IMPL
+            or tuple(row["class"] for row in rows) != UPPER11_CLASSES):
+        raise ValueError("unexpected upper11 plugin or team")
+    plan = dict(details, pid=pid, latest_id=latest, plan_id=fingerprint((pid, latest, details)))
+    return upper11_identity(plan, start, game_pid), plan
+
+
+def skyreach_upper(args):
+    """Read-only diagnosis. A reported connection or approval grants no execution rights."""
+    plan = preflight(args)
+    if plan["pid"] != args.expected_pid or args.connected_pid not in (None, plan["pid"]):
+        raise ValueError("MCP instance differs from guide or Skyreach connection")
+    if args.game_pid <= 0 or plan["input_permissions"].get("target_pid") != args.game_pid:
+        raise ValueError("game PID differs from handoff")
+    rows = plan["teams"]["上行线"]
+    binding = plan["selections"]["上行线"]["binding"]
+    if not binding or [row["impl_id"] for row in rows] != args.expected_impl:
+        raise ValueError("verify explicit upper binding and four implementations in slot order")
+
+    # Keep this fingerprint separate from submit's confirmation after a fresh frame.
+    digest = upper11_identity(plan, args.expected_start, args.game_pid)
+    missing = ["guarded_upper_submission"]
+    offer = {}
+    if plan.get("upper11_tool") == "submit_upper11":
+        expected, _ = upper11_plan(args.project, plan["pid"], args.expected_start,
+                                   args.game_pid, plan["latest_id"])
+        if expected != digest:
+            raise ValueError("native upper11 requires the exact station, roster and version")
+        missing = ["trusted_single_call_approval"]
+        offer = {"native_tool": "submit_upper11", "next": "stop"}
+        if args.native_call != "denied":
+            if args.connected_pid is None:
+                offer["next"] = "inspect_current_session_connections"
+            else:
+                offer["next"] = "verify_native_scope_and_confirmation"
+                # Only the main session can resolve prior decisions and pending receipts.
+                offer["business_review"] = {
+                    "if_needed_once_per_plan": digest,
+                    "summary": (
+                        f"限时第11站上行, 站内套用预设2（{'、'.join(UPPER11_ROSTER)}）, "
+                        "external:zjhn11/ 1.0.0, 仅1次, 转下行立即退站, "
+                        "不连站、不重置、不消耗、不领奖。套队可能移走下行同名角色"
+                    ),
+                }
+    if args.connected_pid is None:
+        missing.append("skyreach_connection_evidence")
+    if not offer and args.native_call != "approved":
+        missing.append("native_call_approval")
+    return {
+        "state": "blocked", "next": "stop_no_guarded_native_submission",
+        "submitted": False, "executable": False, "missing": missing,
+        "service_online": True, "idle": True, "pid": plan["pid"],
+        "process_start_time": args.expected_start, "game_pid": args.game_pid,
+        "reported_connected_pid": args.connected_pid, "reported_native_call": args.native_call,
+        "latest_id": plan["latest_id"], "diagnostic_id": digest, "plan_valid": True,
+        "mode": "upper", "station": plan["station"], "upper_team": plan["upper_team"],
+        "binding": binding, "plugin_sha256": plan["plugin_sha256"],
+        "rotation_id": plan["rotation_id"], "sources": rows, "portraits": plan["portraits"],
+        **offer,
     }
 
 
@@ -423,30 +727,44 @@ def submit(args):
     if (not expected_pid or getattr(args, "expected_latest", None) != plan["latest_id"]
             or getattr(args, "expected_plan", None) != plan["plan_id"]):
         raise ValueError("missing or changed preflight plan, PID or latest record")
-    if plan["mode"] == "lane":
+    if plan.get("unified"):
+        name = "run_benchmark.py"
+        source = Path(__file__).with_name(name).read_text("utf8")
+        marker = "EXPECTED_ROTATIONS = {}"
+        if source.count(marker) != 1:
+            raise ValueError("entry has no unique rotation guard")
+        source = source.replace(marker, f"EXPECTED_ROTATIONS = {plan['rotations']!r}")
+    elif plan["mode"] == "lane":
         name = "run_terminal_lane.py"
         key = "LANE_PLAN"
         expected = (LANE_NAMES[args.lane], args.reset_lane is not None,
                     plan["plugin_version"], plan["plugin_sha256"])
+        source = Path(__file__).with_name(name).read_text("utf8")
+        marker = f"{key} = None"
+        if source.count(marker) != 1:
+            raise ValueError("entry has no unique plan guard")
+        source = source.replace(marker, f"{key} = {expected!r}")
     else:
-        name = "run_upper_benchmark.py" if args.mode == "upper" else "run_full_station_benchmark.py"
+        name = "run_upper_benchmark.py" if plan["mode"] == "upper" else "run_full_station_benchmark.py"
         key = "EXPECTED_PRESETS"
-        expected = (args.station, args.upper, args.lower)
-    source = Path(__file__).with_name(name).read_text("utf8")
-    marker = f"{key} = None"
-    if source.count(marker) != 1:
-        raise ValueError("entry has no unique plan guard")
-    source = source.replace(marker, f"{key} = {expected!r}")
-    if plan["mode"] != "lane":
+        expected = (plan["station"], plan["upper_team"], plan["lower_team"])
+        source = Path(__file__).with_name(name).read_text("utf8")
+        marker = f"{key} = None"
+        if source.count(marker) != 1:
+            raise ValueError("entry has no unique plan guard")
+        source = source.replace(marker, f"{key} = {expected!r}")
         marker = "EXPECTED_ROTATIONS = {}"
         if source.count(marker) != 1:
             raise ValueError("entry has no unique rotation guard")
         source = source.replace(marker, f"EXPECTED_ROTATIONS = {plan['rotations']!r}")
     guard = Path(__file__).with_name("rotation_guard.py").read_text("utf8")
-    marker = "from rotation_guard import arm_benchmark, capture_rotation, rotation_receipt"
-    if source.count(marker) != 1 or source.count("BENCHMARK_PLAN = None") != 1:
+    imports = [node for node in ast.parse(source).body
+               if isinstance(node, ast.ImportFrom) and node.module == "rotation_guard"]
+    if len(imports) != 1 or source.count("BENCHMARK_PLAN = None") != 1:
         raise ValueError("entry missing four-slot guard")
-    source = source.replace(marker, guard)
+    lines = source.splitlines(keepends=True)
+    lines[imports[0].lineno - 1:imports[0].end_lineno] = [guard + "\n"]
+    source = "".join(lines)
     source = source.replace("BENCHMARK_PLAN = None", f"BENCHMARK_PLAN = {plan!r}")
     source = monitored_entry(source, args.cli)
     compile(source, name, "exec")
@@ -458,12 +776,21 @@ def submit(args):
             raise ValueError("MCP instance changed before submission")
         if fingerprint((plan["pid"], plan["latest_id"], local_plan(args))) != plan["plan_id"]:
             raise ValueError("rotation plan changed immediately before submission")
-        response = mcp(
-            args, "run-task", str(task),
-            "--expected-pid", str(plan["pid"]), "--expected-latest", plan["latest_id"],
-        )
-        rid = run_id(response.get("run_id"))
-    option = f" --lane {args.lane}" if plan["mode"] == "lane" else ""
+        try:
+            response = mcp(
+                args, "run-task", str(task),
+                "--expected-pid", str(plan["pid"]), "--expected-latest", plan["latest_id"],
+            )
+            rid = run_id(response.get("run_id"))
+            if (rid == plan["latest_id"] or response.get("submitted", True) is not True
+                    or response.get("operation", "run_task") != "run_task"
+                    or response.get("blocked") or response.get("error")):
+                raise ValueError("conflicting submission receipt")
+        except SubmissionIssue:
+            raise
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+            raise SubmissionIssue("unconfirmed submission; inspect original records") from exc
+    option = f" --lane {plan['lane']}" if plan["mode"] == "lane" and plan.get("lane") else ""
     return {**plan, "submitted": True, "run_id": rid, "next": f"resume {rid}{option}"}
 
 
@@ -579,7 +906,18 @@ def review(root, ids, baseline=None, threshold=DEFAULT_ROLLBACK_SECONDS, *, diag
             failures[rid] = sorted(set(problems))
         runs.append(data)
     report = {"accepted": not failures, "reasons": failures, "runs": runs}
-    report["formation_review_ids"] = [r["run_id"] for r in runs if r["mode"] == "upper"]
+    upper_runs = [r for r in runs if r["mode"] == "upper"]
+    report["formation_review_ids"] = [r["run_id"] for r in upper_runs]
+    if upper_runs:
+        report["formation_review"] = {
+            "changed_ids": [r["run_id"] for r in upper_runs if r["lower_avatar_slots_changed"]],
+            "decreased_ids": [r["run_id"] for r in upper_runs if r["lower_avatar_count_decreased"]],
+            "unknown_ids": [
+                r["run_id"] for r in upper_runs if r["lower_avatar_slots_changed"] is None
+            ],
+            "post_exit_identity": "unverified",
+            "reopen_requires_authorization": True,
+        }
     report["diagnostic_ids"] = [r["run_id"] for r in runs if r["diagnostic"]]
     report["inspect_ids"] = [
         run["run_id"]
@@ -696,7 +1034,19 @@ def resume(args):
         raise ValueError("unconfirmed wait state")
     pid = idle(args, "--run-id", rid)
     focus = focus_report(args, rid)
-    if getattr(args, "lane", None):
+    detected_mode = None
+    if not getattr(args, "lane", None):
+        status_path = args.project / "logs/mcp" / rid / "status.json"
+        if status_path.is_file():
+            from summarize_benchmark import read_result
+
+            try:
+                status_data = json.loads(status_path.read_text("utf-8-sig"))
+                if isinstance(status_data, dict):
+                    detected_mode = read_result(status_path.parent, status_data).get("mode")
+            except (OSError, ValueError):
+                detected_mode = None
+    if getattr(args, "lane", None) or detected_mode in ("lane", "terminal_all"):
         from terminal import read_run
 
         audit = mcp(args, "audit", rid)
@@ -704,9 +1054,17 @@ def resume(args):
                 or len(audit["runs"]) != 1 or audit["runs"][0].get("state") != result["status"]):
             raise ValueError("lane audit does not match wait receipt")
         row = read_run(args.project / "logs/mcp" / rid, audit["runs"][0])
-        if row["lane"] != LANE_NAMES[args.lane]:
+        if getattr(args, "lane", None) and row["lane"] != LANE_NAMES[args.lane]:
             raise ValueError("wrong lane receipt")
-        accepted = row["lane_sec"] is not None and row["rotation_verified"]
+        exit_ok = (
+            row.get("exited_to_platform") is None and row.get("exit_sec") is None
+        ) or row.get("exited_to_platform") is True
+        if row.get("mode") == "terminal_all":
+            accepted = bool(
+                row["rotation_verified"] and len(row.get("loaded") or []) == 3 and exit_ok
+            )
+        else:
+            accepted = row["lane_sec"] is not None and row["rotation_verified"] and exit_ok
         return {**row, "idle": True, "pid": pid, "accepted": accepted,
                 "focus": focus}, 0 if accepted else 4
     if result.get("status") != "succeeded":
@@ -809,6 +1167,23 @@ def main(argv=None):
     portrait.add_argument("--name-crop", type=Path, required=True)
     portrait.add_argument("--preview", help="reviewed preview run ID")
     portrait.add_argument("--confirm-save", help="review ID only after explicit user consent")
+    handoff = commands.add_parser(
+        "skyreach-upper", allow_abbrev=False,
+        help="read-only upper handoff diagnosis; no capture, task file or submission",
+    )
+    handoff.set_defaults(mode="upper", lower=None)
+    handoff.add_argument("--station", type=int, choices=range(1, 13), required=True)
+    handoff.add_argument("--upper", type=int, choices=range(1, 7), required=True)
+    handoff.add_argument("--upper-roster", nargs=4, required=True)
+    handoff.add_argument("--upper-version", required=True)
+    handoff.add_argument("--expected-impl", nargs=4, required=True)
+    handoff.add_argument("--expected-pid", type=int, required=True)
+    handoff.add_argument("--expected-start", type=float, required=True)
+    handoff.add_argument("--expected-latest", required=True)
+    handoff.add_argument("--game-pid", type=int, required=True)
+    handoff.add_argument("--connected-pid", type=int, help="reported Skyreach connection only")
+    handoff.add_argument("--native-call", choices=("unknown", "denied", "approved"),
+                         default="unknown", help="reported status only; never grants permission")
     plan = commands.add_parser("submit", help="online preflight only unless --execute")
     launch = commands.add_parser("start", help="start service only, never submit")
     launch.add_argument("--check-only", action="store_true",
@@ -821,12 +1196,53 @@ def main(argv=None):
     launch.add_argument("--poll-interval", type=float, default=2.0)
     launch.add_argument("--combat-timeout", type=int, default=360)
     for command in (plan, launch, prepare):
-        modes = ("upper", "full", "lane") if command is launch else ("upper", "full")
-        command.add_argument("--mode", choices=modes, required=True)
-        if command is not prepare:
+        if command is prepare:
+            command.add_argument("--mode", choices=("upper", "full", "lane", "terminal_all"))
+            command.add_argument("--station", type=int, choices=range(1, 13), default=12)
+            command.add_argument("--scope", choices=("single", "all"))
+            command.add_argument("--lane", action=SingleLane, choices=LANE_NAMES)
+            command.add_argument("--preset", type=int, choices=range(1, 7))
+            command.add_argument("--middle", type=int, choices=range(1, 7))
+            command.add_argument("--roster", nargs=4, metavar="CHAR")
+            command.add_argument("--middle-roster", nargs=4, metavar="CHAR")
+            command.add_argument("--upper", type=int, choices=range(1, 7))
+        else:
+            modes = ("upper", "full", "lane") if command is launch else ("upper", "full")
+            command.add_argument("--mode", choices=modes, required=True)
             command.add_argument("--station", type=int, choices=range(1, 13), required=command is plan)
-        command.add_argument("--upper", type=int, choices=range(1, 7), required=command is not launch)
+            command.add_argument("--upper", type=int, choices=range(1, 7), required=command is not launch)
         command.add_argument("--lower", type=int, choices=range(1, 7))
+    unified = commands.add_parser(
+        "run", allow_abbrev=False,
+        help="unified station 1-12 benchmark (default station 12 upper single lane); preflight only unless --execute",
+    )
+    unified.add_argument("--station", type=int, choices=range(1, 13), default=12)
+    unified.add_argument("--scope", choices=("single", "all"), default="single")
+    unified.add_argument("--lane", action=SingleLane, choices=LANE_NAMES)
+    unified.add_argument("--preset", type=int, choices=range(1, 7))
+    unified.add_argument("--upper", type=int, choices=range(1, 7))
+    unified.add_argument("--middle", type=int, choices=range(1, 7))
+    unified.add_argument("--lower", type=int, choices=range(1, 7))
+    unified.add_argument("--roster", nargs=4, metavar="CHAR")
+    unified.add_argument("--upper-roster", nargs=4, metavar="CHAR")
+    unified.add_argument("--middle-roster", nargs=4, metavar="CHAR")
+    unified.add_argument("--lower-roster", nargs=4, metavar="CHAR")
+    unified.add_argument("--rotation")
+    unified.add_argument("--upper-rotation")
+    unified.add_argument("--middle-rotation")
+    unified.add_argument("--lower-rotation")
+    unified.add_argument("--version")
+    unified.add_argument("--upper-version")
+    unified.add_argument("--middle-version")
+    unified.add_argument("--lower-version")
+    unified.add_argument("--reset-lane", action="append", choices=(*LANE_NAMES, "all"), default=[])
+    unified.add_argument(
+        "--allow-leave-station",
+        action="store_true",
+        help="leave an existing in-station screen before starting with explicit authorization",
+    )
+    unified.add_argument("--combat-timeout", type=int, default=360)
+    unified.add_argument("--poll-interval", type=float, default=2.0)
     lane = commands.add_parser(
         "lane", allow_abbrev=False, help="one terminal lane, preflight only unless --execute"
     )
@@ -834,13 +1250,17 @@ def main(argv=None):
     lane.add_argument("--reset-lane", action=SingleLane, choices=LANE_NAMES,
                       help="reset only this lane with explicit authorization")
     for command in (plan, prepare):
-        command.add_argument("--upper-roster", nargs=4, metavar="CHAR", required=command is prepare)
+        command.add_argument("--upper-roster", nargs=4, metavar="CHAR")
         command.add_argument("--lower-roster", nargs=4, metavar="CHAR")
     lane.add_argument("--roster", nargs=4, metavar="CHAR")
+    lane.add_argument(
+        "--rotation",
+        help="in-memory rotation preset name for this lane; does not edit db.json",
+    )
     plan.add_argument("--upper-version")
     plan.add_argument("--lower-version")
     lane.add_argument("--roster-version")
-    for command in (plan, lane):
+    for command in (plan, lane, unified):
         command.add_argument("--expected-plan", help="plan_id from the confirmed preflight")
         command.add_argument("--execute", action="store_true")
         command.add_argument("--expected-latest", help="last record from preflight or .")
@@ -941,7 +1361,9 @@ def main(argv=None):
             code = 0 if data["available"] else 2
         elif args.command == "start":
             data, code = start(args)
-        elif args.command in ("submit", "lane"):
+        elif args.command == "skyreach-upper":
+            data, code = skyreach_upper(args), 3
+        elif args.command in ("submit", "lane", "run"):
             data, code = submit(args), 0
         elif args.command == "resume":
             if args.timeout < 1:
@@ -961,6 +1383,15 @@ def main(argv=None):
                     evidence = row["focus"].get("foreground_evidence", "unknown")
                     data["focus_ids"].setdefault(evidence, []).append(row["run_id"])
             code = 0 if data["accepted"] else 4
+    except SubmissionIssue as exc:
+        data = {"error": str(exc), "previous_latest": args.expected_latest}
+        if exc.blocked:
+            data.update(state="blocked", submitted=False, next="inspect_handoff")
+        else:
+            data.update(state="unconfirmed", submitted=None, next="recover_without_resubmitting")
+            if exc.candidate and exc.candidate != args.expected_latest:
+                data["candidate_run_id"] = exc.candidate
+        code = 2
     except (OSError, ValueError, KeyError, TypeError) as exc:
         data = {"error": str(exc) if type(exc) is ValueError else type(exc).__name__}
         if args.command == "start":
@@ -969,11 +1400,19 @@ def main(argv=None):
             data.update(closed=None, submitted=False, next="guide")
         if args.command == "resume":
             data["run_id"] = args.run_id
+        if args.command == "skyreach-upper":
+            data.update(state="unconfirmed", submitted=False, executable=False,
+                        plan_valid=False, next="inspect_handoff")
+        if isinstance(exc, RotationResolutionError):
+            data["error"] = str(exc)
+            data.update(exc.details)
         if isinstance(exc, MissingPortrait):
             data["error"] = str(exc)
-            if args.command == "submit" and not args.execute:
+            if exc.details:
+                data.update(exc.details)
+            if args.command in ("submit", "run") and not args.execute:
                 data.update(submitted=False, next="prepare")
-        if args.command == "portrait" or (args.command in ("submit", "lane") and args.execute):
+        if args.command == "portrait" or (args.command in ("submit", "lane", "run") and args.execute):
             data["next"] = "inspect MCP records; never resubmit on unknown status"
         code = 2
     print(json.dumps(data, ensure_ascii=False, indent=2))

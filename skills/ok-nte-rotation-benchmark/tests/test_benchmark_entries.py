@@ -10,7 +10,10 @@ import runpy
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-ENTRIES = sorted((ROOT / "scripts").glob("run_*benchmark.py"))
+ENTRIES = [
+    ROOT / "scripts/run_full_station_benchmark.py",
+    ROOT / "scripts/run_upper_benchmark.py",
+]
 
 
 class Host:
@@ -364,7 +367,7 @@ class Entries(unittest.TestCase):
         ):
             for frames in ((False, False), (True,), (False, True)):
                 with self.subTest(frames=frames):
-                    visible = Mock(side_effect=frames)
+                    visible = Mock(side_effect=(True, *frames))
                     if any(frames):
                         self.assertTrue(task.ensure_preset_formation())
                         self.assertEqual(task._lower_avatar_slots, [3])
@@ -375,7 +378,7 @@ class Entries(unittest.TestCase):
     def test_partial_lower_evidence_is_returned_without_selecting_another_preset(self):
         task = self.upper_task()
         task.next_frame = Mock()
-        task._avatar_crop = lambda x, y, radius: x != 1243
+        task._avatar_crop = lambda x, y, radius: not select.called or x != 1243
         task.run_station.side_effect = lambda *args, **kwargs: (
             task.ensure_preset_formation(), task.fight_station())
         with (
@@ -389,16 +392,29 @@ class Entries(unittest.TestCase):
             }),
         ):
             result = task.run()
+        self.assertEqual(result["lower_avatar_slots_before"], [1, 2, 3, 4])
         self.assertEqual(result["lower_avatar_slots"], [1, 2, 4])
+        self.assertEqual(task.next_frame.call_count, 2)
         self.assertIsNone(result["lower_team"])
         select.assert_called_once_with(lines=("上行线",))
 
     def test_upper_preserves_failed_formation_check(self):
         """已有的预设核验失败时不能继续进站。"""
         task = load(ENTRIES[1])["Task"]()
-        with patch.object(Host, "ensure_preset_formation", create=True, return_value=False):
+        task.next_frame = Mock()
+        task._avatar_crop = Mock(return_value=False)
+        with (
+            patch.object(Host, "ensure_preset_formation", create=True, return_value=False),
+            patch.dict(task.ensure_preset_formation.__globals__, {
+                "FORMATION_AVATAR_X": (967, 1102, 1243, 1378),
+                "FORMATION_AVATAR_Y": {"下行线": 798}, "formation_slot_has_avatar": bool,
+            }),
+        ):
             for task._lower_team in (None, 2):
                 self.assertFalse(task.ensure_preset_formation())
+        task.next_frame.assert_called_once()
+        self.assertEqual(task._avatar_crop.call_count, 4)
+        self.assertEqual(task._lower_avatar_slots_before, [])
 
     def test_preset_range(self):
         for path in ENTRIES:
@@ -416,6 +432,83 @@ class Entries(unittest.TestCase):
                     os.environ['OK_NTE_BENCH_LOWER_TEAM'] = invalid
                     with self.assertRaisesRegex(ValueError, 'LOWER_TEAM'):
                         task.run()
+
+    def test_gui_service_uses_each_submitted_plan_before_game_input(self):
+        for path in ENTRIES:
+            mode = "upper" if "upper" in path.name else "full"
+            for station, upper, lower in [(11, 2, 3), (7, 5, 1), (8, 4, None)]:
+                if lower is None and mode == "full":
+                    continue
+                task = load(path)["Task"]()
+                task.COMBAT_MAX_TIME = 600
+                plan = dict(mode=mode, station=station, upper_team=upper, lower_team=lower)
+                with (self.subTest(mode=mode, plan=plan), patch.dict(os.environ, clear=True),
+                      patch.object(Host, "_run_terminal", create=True),
+                      patch.dict(task.run.__globals__, EXPECTED_PRESETS=(station, upper, lower),
+                                 BENCHMARK_PLAN=plan)):
+                    guard = task.run.__globals__["arm_benchmark"]
+                    guard.side_effect = RuntimeError("reached four-slot guard")
+                    with self.assertRaisesRegex(RuntimeError, "reached four-slot guard"):
+                        task.run()
+                    guard.assert_called_once_with(task, plan)
+                    self.assertNotIn("OK_NTE_BENCH_STATION", os.environ)
+
+    def test_conflicting_service_settings_stop_before_four_slot_guard(self):
+        for path in ENTRIES:
+            mode = "upper" if "upper" in path.name else "full"
+            plan = dict(mode=mode, station=11, upper_team=2, lower_team=3)
+            for key, value in [("STATION", "9"), ("UPPER_TEAM", "4"), ("LOWER_TEAM", "5"),
+                               ("LOWER_TEAM", ""), ("ALLOW_LEAVE_STATION", "1")]:
+                task = load(path)["Task"]()
+                task.COMBAT_MAX_TIME = 600
+                with (self.subTest(mode=mode, key=key, value=value),
+                      patch.dict(os.environ, {"OK_NTE_BENCH_" + key: value}, clear=True),
+                      patch.dict(task.run.__globals__, EXPECTED_PRESETS=(11, 2, 3),
+                                 BENCHMARK_PLAN=plan), self.assertRaises(ValueError)):
+                    task.run()
+                task.run.__globals__["arm_benchmark"].assert_not_called()
+
+    def test_embedded_plan_rejects_invalid_or_conflicting_targets(self):
+        for path, mode in zip(ENTRIES, ("full", "upper"), strict=True):
+            task = load(path)["Task"]()
+            task.COMBAT_MAX_TIME = 600
+            namespace = task.run.__globals__
+            for station, upper, lower in [(0, 2, 3), (13, 2, 3), (11, 7, 3),
+                                          (11, 2, 2), (11, 2, 0), (12, 2, 3)]:
+                plan = {"mode": mode, "station": station, "upper_team": upper, "lower_team": lower}
+                with (self.subTest(plan=plan), patch.object(Host, "_run_terminal", create=True),
+                      patch.dict(os.environ, clear=True), patch.dict(
+                          namespace, EXPECTED_PRESETS=(station, upper, lower), BENCHMARK_PLAN=plan
+                      ), self.assertRaises(ValueError)):
+                    task.run()
+            plan = {"mode": mode, "station": 11, "upper_team": 2, "lower_team": None}
+            for changes, env in [
+                ({"mode": "full" if mode == "upper" else "upper"}, {}),
+                ({"station": 9}, {}),
+                ({}, {"OK_NTE_BENCH_LOWER_TEAM": "4"}),
+                ({}, {"OK_NTE_BENCH_EXIT_AFTER_UPPER": "0"}),
+            ]:
+                with (self.subTest(mode=mode, changes=changes, env=env),
+                      patch.dict(os.environ, env, clear=True), patch.dict(
+                          namespace, EXPECTED_PRESETS=(11, 2, None), BENCHMARK_PLAN=plan | changes
+                      ), self.assertRaises(ValueError)):
+                    task.run()
+            namespace["arm_benchmark"].assert_not_called()
+
+    def test_matching_explicit_service_settings_remain_supported(self):
+        for path, mode, lower in [(ENTRIES[0], "full", 3), (ENTRIES[1], "upper", None)]:
+            task = load(path)["Task"]()
+            task.COMBAT_MAX_TIME = 600
+            plan = {"mode": mode, "station": 11, "upper_team": 2, "lower_team": lower}
+            guard = task.run.__globals__["arm_benchmark"]
+            guard.side_effect = RuntimeError("reached guard")
+            with (patch.dict(os.environ, clear=True, OK_NTE_BENCH_STATION="11",
+                             OK_NTE_BENCH_UPPER_TEAM="2", OK_NTE_BENCH_LOWER_TEAM=str(lower or ""),
+                             OK_NTE_BENCH_ALLOW_LEAVE_STATION="0", OK_NTE_BENCH_EXIT_AFTER_UPPER="1"),
+                  patch.dict(task.run.__globals__, EXPECTED_PRESETS=(11, 2, lower), BENCHMARK_PLAN=plan),
+                  self.assertRaisesRegex(RuntimeError, "reached guard")):
+                task.run()
+            guard.assert_called_once_with(task, plan)
 
     def test_expected_presets_before_game_input(self):
         for path in ENTRIES:

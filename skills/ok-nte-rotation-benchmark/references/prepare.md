@@ -1,6 +1,10 @@
 # 预设队伍的头像与练度准备
 
-`prepare` 只读本地文件，输出由执行者逐步核实的清单。它不会启动服务、切队、建档或提交挑战。只适用于使用游戏预设的队伍。三路终点站沿用现场阵容，不走这条切队流程。
+`prepare` 只读本地文件，输出由执行者逐步核实的清单。它不会启动服务、切队、建档或提交挑战。适用于 **10 / 11 / 12 层所有按指定游戏预设测轴的场景**（不再跳过第 12 层终点站）：
+
+- 12 层单路默认：`prepare --preset 2 --roster 零 九原 浔 娜娜莉`（也可显式传 `--lane upper|middle|lower`）；
+- 12 层全站三路：`prepare --scope all --upper 2 --upper-roster ... --middle 4 --middle-roster ... --lower 3 --lower-roster ...`；
+- 10 / 11 层单路或全站：沿用下面的 `--mode upper` / `--mode full`，或使用 `--station 11 --scope single|all`。
 
 ## 先查缺项
 
@@ -35,6 +39,12 @@ $needs = @('--profiles', $library, '--field', 'skills.e.level', '--for-character
 | 退出码 3，`record_active` | `teams` 列出 `scan_slots` 和 `inspect_slots`。先按下文核实大世界原出战队，追加 `--active` 和原队编号重跑相同命令。 |
 | 退出码 3，`prepare_teams` | 依次执行 `visits`。已在目标队就省略启用。同一队的头像、练度在一次访问内处理。 |
 | 退出码 0，`preflight` | 本地资料齐全，无需为采集切队。只写轴到此使用核实值。实际测轴仍需独立预检。 |
+
+## Skyreach 原生窗口核实
+
+仅用本轮获准的原生工具核对游戏窗口与编队页。手机菜单上的「编队」只是入口。确认实际页面有「快速编队」与「启用」或「已启用」，再记录原队高亮编号、「已启用」和四槽。缺一项就停，不能按当前浏览编号推断活动队。用实际编号传 `--active` 重做清单，按返回的 `visits` 预览目标，确认四人再按需启用。须在新页面复核编号与「已启用」。
+
+头像缺项按下方流程取得独立角色名小图与真实头像。首次保存另获本人明确确认，等待时恢复原队并释放窗口。保存后换新帧复扫四槽，核实 verified.json 和原队还原，重跑 prepare。禁止把原生工具操作记成 `open_team.py --background` 通过。
 
 ## 实机准备命令
 

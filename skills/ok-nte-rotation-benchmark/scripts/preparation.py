@@ -62,16 +62,100 @@ def _loadouts(args, names):
     return inspect, review
 
 
-def _rosters(args, characters):
-    teams = [("upper", args.upper, args.upper_roster)]
-    if args.upper == args.lower:
-        raise ValueError("upper and lower presets must differ")
-    if args.mode == "full":
+def _detect_terminal_station(project, station):
+    import re
+
+    if station is None:
+        return True
+    plugin = project / "ok_import/trackless_realm/trackless_realm.py"
+    if not plugin.is_file():
+        return station == 12
+    text = plugin.read_text("utf-8-sig")
+    match = re.search(r"ROUTE_STATION_COUNT\s*=\s*\{[^}]*ROUTE_SPECIAL\s*:\s*(\d+)", text)
+    total = int(match[1]) if match else 12
+    has_terminal = bool(
+        re.search(r"(?m)^\s*def _run_terminal\(", text)
+        and re.search(r"(?m)^\s*def _challenge_terminal_line\(", text)
+    )
+    return station == total and has_terminal
+
+
+def _resolve_prepare_teams(args):
+    mode = getattr(args, "mode", None)
+    scope = getattr(args, "scope", None)
+    station = getattr(args, "station", None)
+    lane = getattr(args, "lane", None)
+    preset = getattr(args, "preset", None)
+    roster = getattr(args, "roster", None)
+    middle = getattr(args, "middle", None)
+    middle_roster = getattr(args, "middle_roster", None)
+
+    if mode == "upper":
+        if args.upper is None or not args.upper_roster:
+            raise ValueError("upper requires --upper and --upper-roster")
+        if args.upper == args.lower:
+            raise ValueError("upper and lower presets must differ")
+        if args.lower_roster or middle is not None or middle_roster:
+            raise ValueError("upper mode does not collect a lower roster")
+        return [("upper", args.upper, args.upper_roster)]
+    if mode == "full":
+        if args.upper is None or not args.upper_roster:
+            raise ValueError("full requires --upper and --upper-roster")
+        if args.upper == args.lower:
+            raise ValueError("upper and lower presets must differ")
         if args.lower is None or not args.lower_roster:
             raise ValueError("full requires --lower and --lower-roster")
-        teams.append(("lower", args.lower, args.lower_roster))
-    elif args.lower_roster:
-        raise ValueError("upper mode does not collect a lower roster")
+        if middle is not None or middle_roster:
+            raise ValueError("full mode does not accept middle preset")
+        return [("upper", args.upper, args.upper_roster), ("lower", args.lower, args.lower_roster)]
+
+    is_single = (
+        mode == "lane"
+        or scope == "single"
+        or (mode is None and scope is None and (preset is not None or lane is not None or roster is not None))
+    )
+    if mode == "terminal_all" or (scope == "all" and (middle is not None or middle_roster or _detect_terminal_station(args.project, station))):
+        if lane is not None or preset is not None or roster:
+            raise ValueError("all-lane preparation does not accept --lane/--preset/--roster")
+        teams = [
+            ("upper", args.upper, args.upper_roster),
+            ("middle", middle, middle_roster),
+            ("lower", args.lower, args.lower_roster),
+        ]
+        presets = [p for _, p, _ in teams]
+        if any(p is None for p in presets) or len(set(presets)) != 3:
+            raise ValueError("three-lane preparation requires distinct --upper, --middle and --lower")
+        if any(not r for _, _, r in teams):
+            raise ValueError("three-lane preparation requires --upper-roster, --middle-roster and --lower-roster")
+        return teams
+    if scope == "all":
+        if lane is not None or preset is not None or roster:
+            raise ValueError("full preparation does not accept --lane/--preset/--roster")
+        if args.upper is None or not args.upper_roster or args.lower is None or not args.lower_roster:
+            raise ValueError("full requires --upper, --upper-roster, --lower and --lower-roster")
+        if args.upper == args.lower:
+            raise ValueError("upper and lower presets must differ")
+        return [("upper", args.upper, args.upper_roster), ("lower", args.lower, args.lower_roster)]
+    if is_single:
+        target_lane = lane or "upper"
+        line_preset = getattr(args, target_lane, None)
+        if preset is not None and line_preset is not None and preset != line_preset:
+            raise ValueError("conflicting preset options for selected lane")
+        chosen_preset = preset if preset is not None else line_preset
+        if chosen_preset is None:
+            raise ValueError("single-lane preparation requires --preset or lane preset")
+        line_roster = getattr(args, f"{target_lane}_roster", None)
+        if roster and line_roster and list(roster) != list(line_roster):
+            raise ValueError("conflicting roster options for selected lane")
+        chosen_roster = roster or line_roster
+        if not chosen_roster:
+            raise ValueError("single-lane preparation requires --roster or lane roster")
+        return [(target_lane, chosen_preset, chosen_roster)]
+    raise ValueError("specify --mode or unified --station/--scope/--preset options")
+
+
+def _rosters(args, characters):
+    teams = _resolve_prepare_teams(args)
     names = set()
     for line, preset, roster in teams:
         slots, scan = [], []

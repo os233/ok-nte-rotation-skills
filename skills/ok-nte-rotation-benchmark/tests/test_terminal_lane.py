@@ -247,7 +247,8 @@ class LaneTests(unittest.TestCase):
                                cli=self.root / "mcp_cli.py",
                                expected_pid=42, expected_latest=".", execute=False)
         ready = dict(pid=42, ready_for_baseline=True, mcp_reachable=True, idle=True,
-                     latest_run=None, connection={"pid": 42}, input_permissions={"ready": True},
+                     latest_run=None, runs={"latest_run": None},
+                     connection={"pid": 42}, input_permissions={"ready": True},
                      capture_ready=True, cached=False, submitted=False)
         submitted = []
 
@@ -290,3 +291,397 @@ class LaneTests(unittest.TestCase):
             self.assertFalse(rotation_verified(dict(receipt, lane="上行线")))
             self.assertEqual(len(submitted), 1)
             self.assertIn("中行线", submitted[0])
+
+
+class InMemoryLaneRotationTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.base = self.root / "user_data/custom_chars"
+        (self.base / "features").mkdir(parents=True, exist_ok=True)
+        plugin = self.root / "ok_import/trackless_realm"
+        plugin.mkdir(parents=True, exist_ok=True)
+        (plugin / "manifest.json").write_text('{"version":"1.0.21"}', encoding="utf8")
+        (plugin / "trackless_realm.py").write_text(
+            "class Plugin:\n"
+            "    def _challenge_terminal_line(self): pass\n"
+            "    def _check_station_team(self): pass\n"
+            "    def _benchmark_portraits_match(self): pass\n",
+            encoding="utf8",
+        )
+        char_dir = self.root / "src/char"
+        char_dir.mkdir(parents=True, exist_ok=True)
+        for cls_name, cn_name in (
+            ("Zero", "零"),
+            ("Jiuyuan", "九原"),
+            ("Hotori", "浔"),
+            ("Nanally", "娜娜莉"),
+            ("Nitsa", "妮夏"),
+        ):
+            (char_dir / f"{cls_name}.py").write_text(
+                f'class {cls_name}:\n    cn_name = "{cn_name}"\n',
+                encoding="utf8",
+            )
+        self.ext = self.base / "external_chars"
+        self.ext.mkdir(parents=True, exist_ok=True)
+        self.workshop = {"installs": []}
+        self.db = {
+            "auto_match_team": False,
+            "characters": {
+                "cid_z": {"name": "零", "impl_id": "external:old/zero", "feature_ids": ["z"]},
+                "cid_j": {"name": "九原", "impl_id": "external:old/jiuyuan", "feature_ids": ["j"]},
+                "cid_h": {"name": "浔", "impl_id": "", "feature_ids": ["h"]},
+                "cid_n": {"name": "娜娜莉", "impl_id": "external:old/nanally", "feature_ids": ["n"]},
+                "cid_ni": {"name": "妮夏", "impl_id": "external:other/nitsa", "feature_ids": ["ni"]},
+            },
+            "team_presets": [],
+        }
+        for fid in ("z", "j", "h", "n", "ni"):
+            (self.base / "features" / f"{fid}.png").write_bytes(fid.encode())
+        self._install_pack(
+            "old",
+            "1.0.0",
+            [
+                ("zero.py", "ZeroOld", "Zero"),
+                ("jiuyuan.py", "JiuyuanOld", "Jiuyuan"),
+                ("nanally.py", "NanallyOld", "Nanally"),
+            ],
+        )
+        self._install_pack(
+            "zjhn11",
+            "1.0.0",
+            [
+                ("zero.py", "ZeroUpper11", "Zero"),
+                ("jiuyuan.py", "JiuyuanUpper11", "Jiuyuan"),
+                ("hotori.py", "HotoriUpper11", "Hotori"),
+                ("nanally.py", "NanallyUpper11", "Nanally"),
+            ],
+        )
+        self._install_pack(
+            "alt_zjhn",
+            "1.0.0",
+            [
+                ("zero.py", "ZeroAlt", "Zero"),
+                ("jiuyuan.py", "JiuyuanAlt", "Jiuyuan"),
+                ("hotori.py", "HotoriAlt", "Hotori"),
+                ("nanally.py", "NanallyAlt", "Nanally"),
+            ],
+        )
+        self._install_pack(
+            "other_pack",
+            "1.0.0",
+            [
+                ("zero.py", "ZeroOther", "Zero"),
+                ("jiuyuan.py", "JiuyuanOther", "Jiuyuan"),
+                ("nitsa.py", "NitsaOther", "Nitsa"),
+                ("nanally.py", "NanallyOther", "Nanally"),
+            ],
+        )
+        self.db["team_presets"].append({
+            "id": "preset_zjhn_reordered",
+            "name": "轨外11上行 零九浔娜",
+            "is_fixed": False,
+            # Intentionally different slot order from ["零", "九原", "浔", "娜娜莉"].
+            "slots": [
+                {"char_id": "", "impl_id": "external:zjhn11/hotori"},
+                {"char_id": "", "impl_id": "external:zjhn11/zero"},
+                {"char_id": "", "impl_id": "external:zjhn11/nanally"},
+                {"char_id": "", "impl_id": "external:zjhn11/jiuyuan"},
+            ],
+        })
+        self._write_db()
+
+    def _install_pack(self, directory, version, specs):
+        import hashlib
+
+        pack_dir = self.ext / directory
+        pack_dir.mkdir(parents=True, exist_ok=True)
+        files, hashes = {}, {}
+        for filename, cls_name, base_name in specs:
+            code = f"class {cls_name}({base_name}):\n    def act(self): return 1\n".encode("utf8")
+            (pack_dir / filename).write_bytes(code)
+            files[filename] = filename
+            hashes[filename] = hashlib.sha256(code).hexdigest()
+        self.workshop["installs"].append({
+            "directory": directory,
+            "version": version,
+            "files": files,
+            "hashes": hashes,
+        })
+        (self.ext / "workshop_installs.json").write_text(
+            json.dumps(self.workshop, ensure_ascii=False), encoding="utf8"
+        )
+
+    def _write_db(self):
+        (self.base / "db.json").write_text(
+            json.dumps(self.db, ensure_ascii=False), encoding="utf8"
+        )
+
+    def _lane_args(self, *, rotation=None, roster_version="1.0.0"):
+        return SimpleNamespace(
+            command="lane",
+            project=self.root,
+            lane="upper",
+            reset_lane=None,
+            roster=["零", "九原", "浔", "娜娜莉"],
+            roster_version=roster_version,
+            rotation=rotation,
+            execute=False,
+            expected_pid=None,
+            expected_latest=None,
+            expected_plan=None,
+        )
+
+    def test_auto_in_memory_preset_match_handles_reordered_empty_char_ids(self):
+        from rotation_guard import rotation_verified
+
+        before_bytes = (self.base / "db.json").read_bytes()
+        for version in ("1.0.0", None):
+            with self.subTest(version=version):
+                plan = workflow.local_plan(self._lane_args(roster_version=version))
+                sel = plan["selections"]["上行线"]
+                self.assertTrue(sel["in_memory"])
+                self.assertEqual(sel["resolution"], "auto_preset_match")
+                self.assertEqual(sel["binding"], "轨外11上行 零九浔娜")
+                self.assertFalse(sel["auto"])
+                self.assertEqual(
+                    sel["overrides"],
+                    {
+                        "cid_z": "external:zjhn11/zero",
+                        "cid_j": "external:zjhn11/jiuyuan",
+                        "cid_h": "external:zjhn11/hotori",
+                        "cid_n": "external:zjhn11/nanally",
+                    },
+                )
+                self.assertEqual(
+                    [row["impl_id"] for row in plan["teams"]["上行线"]],
+                    [
+                        "external:zjhn11/zero",
+                        "external:zjhn11/jiuyuan",
+                        "external:zjhn11/hotori",
+                        "external:zjhn11/nanally",
+                    ],
+                )
+                self.assertTrue(
+                    rotation_verified({
+                        "mode": "lane",
+                        "station": 12,
+                        "lane": "上行线",
+                        "rotation_id": plan["rotation_id"],
+                        "sources": plan["teams"]["上行线"],
+                    })
+                )
+        self.assertEqual((self.base / "db.json").read_bytes(), before_bytes)
+
+    def test_multiple_candidates_report_structured_error_and_config_disambiguates(self):
+        import io
+        from contextlib import redirect_stdout
+        from rotation_guard import RotationResolutionError
+
+        self.db["team_presets"].append({
+            "id": "preset_alt",
+            "name": "备选 零九浔娜",
+            "is_fixed": False,
+            "slots": [
+                {"char_id": "", "impl_id": "external:alt_zjhn/zero"},
+                {"char_id": "", "impl_id": "external:alt_zjhn/jiuyuan"},
+                {"char_id": "", "impl_id": "external:alt_zjhn/hotori"},
+                {"char_id": "", "impl_id": "external:alt_zjhn/nanally"},
+            ],
+        })
+        self._write_db()
+        with self.assertRaises(RotationResolutionError) as caught:
+            workflow.local_plan(self._lane_args())
+        self.assertEqual(
+            caught.exception.details["candidates"],
+            ["轨外11上行 零九浔娜", "备选 零九浔娜"],
+        )
+        self.assertFalse(caught.exception.details["auto_match_team"])
+
+        cli = self.root / "mcp_cli.py"
+        cli.touch()
+        for name in ("mcp_focus.py", "mcp_config.py", "mcp_close.py"):
+            (self.root / name).touch()
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = workflow.main([
+                "--project", str(self.root), "--cli", str(cli),
+                "lane", "--lane", "upper",
+                "--roster", "零", "九原", "浔", "娜娜莉",
+                "--roster-version", "1.0.0",
+            ])
+        self.assertEqual(code, 2)
+        payload = json.loads(buf.getvalue())
+        self.assertEqual(payload["candidates"], ["轨外11上行 零九浔娜", "备选 零九浔娜"])
+        self.assertIn("hint", payload)
+
+        cfg = self.root / "configs/TracklessRealmTask.json"
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text(
+            json.dumps({"上行线预设队伍": 2, "预设队伍2战斗轴": "备选 零九浔娜"}, ensure_ascii=False),
+            encoding="utf8",
+        )
+        plan = workflow.local_plan(self._lane_args())
+        sel = plan["selections"]["上行线"]
+        self.assertEqual(sel["binding"], "备选 零九浔娜")
+        self.assertEqual(sel["resolution"], "auto_configured_lane_preset")
+        self.assertTrue(sel["in_memory"])
+
+    def test_zero_match_reports_missing_defaults(self):
+        from rotation_guard import RotationResolutionError
+
+        self.db["team_presets"] = []
+        self._write_db()
+        with self.assertRaises(RotationResolutionError) as caught:
+            workflow.local_plan(self._lane_args(roster_version=None))
+        self.assertIn("missing implementation", str(caught.exception))
+        self.assertEqual(caught.exception.details["candidates"], [])
+        self.assertEqual(caught.exception.details["missing_defaults"], ["cid_h"])
+
+    def test_explicit_rotation_validates_target_and_name(self):
+        from rotation_guard import RotationResolutionError
+
+        self.db["team_presets"].append({
+            "id": "preset_other",
+            "name": "错误队伍",
+            "is_fixed": False,
+            "slots": [
+                {"char_id": "", "impl_id": "external:other_pack/zero"},
+                {"char_id": "", "impl_id": "external:other_pack/jiuyuan"},
+                {"char_id": "", "impl_id": "external:other_pack/nitsa"},
+                {"char_id": "", "impl_id": "external:other_pack/nanally"},
+            ],
+        })
+        self._write_db()
+        plan = workflow.local_plan(self._lane_args(rotation="轨外11上行 零九浔娜"))
+        self.assertEqual(plan["selections"]["上行线"]["resolution"], "explicit_rotation")
+        self.assertTrue(plan["selections"]["上行线"]["in_memory"])
+        with self.assertRaises(RotationResolutionError):
+            workflow.local_plan(self._lane_args(rotation="错误队伍"))
+        for bad in ("", "  ", "未绑定"):
+            with self.assertRaises(ValueError):
+                workflow.lane_plan(self._lane_args(rotation=bad))
+        with self.assertRaisesRegex(ValueError, "binding must name one complete preset"):
+            workflow.local_plan(self._lane_args(rotation="不存在的方案"))
+
+    def test_embedded_arm_benchmark_and_runtime_load_team(self):
+        from contextlib import chdir
+        from importlib.util import module_from_spec, spec_from_file_location
+
+        cli = self.root / "mcp_cli.py"
+        cli.touch()
+        for name in ("mcp_focus.py", "mcp_config.py", "mcp_close.py"):
+            (self.root / name).touch()
+        args = self._lane_args()
+        args.cli = cli
+        args.expected_pid = 42
+        args.expected_latest = "."
+        ready = dict(
+            pid=42, ready_for_baseline=True, mcp_reachable=True, idle=True,
+            latest_run=None, runs={"latest_run": None},
+            connection={"pid": 42}, input_permissions={"ready": True},
+            capture_ready=True, cached=False, submitted=False,
+        )
+        submitted = []
+
+        def fake(_, op, *options):
+            if op != "run-task":
+                return ready
+            submitted.append(Path(options[0]).read_text("utf8"))
+            return {"run_id": "run123"}
+
+        with patch.object(workflow, "mcp", side_effect=fake):
+            args.expected_plan = workflow.submit(args)["plan_id"]
+            args.execute = True
+            plan = workflow.submit(args)
+
+        tmp_script = self.root / "compiled_lane.py"
+        tmp_script.write_text(submitted[0], encoding="utf8")
+
+        class BaseHost:
+            executor = SimpleNamespace(paused=False, current_job=None)
+            def _load_team(self, count):
+                return [("super", count)]
+            def _check_station_team(self):
+                return True
+
+        manager = Mock()
+        manager.get_team_selection.return_value = {"fixed_slots": [], "auto_match": False}
+        manager.get_team_presets.return_value = self.db["team_presets"]
+        manager.get_all_characters.return_value = self.db["characters"]
+        impl_classes = {}
+        char_modules = {}
+        for base_name in ("Zero", "Jiuyuan", "Hotori", "Nanally"):
+            mod_name = f"src.char.{base_name}"
+            base_mod = SimpleNamespace(**{base_name: type(base_name, (), {})})
+            char_modules[mod_name] = base_mod
+        for row in plan["teams"]["上行线"]:
+            stem = row["impl_id"].split("/", 1)[1]
+            path = self.ext / "zjhn11" / f"{stem}.py"
+            spec = spec_from_file_location(f"fixture_zjhn11_{stem}", path)
+            mod = module_from_spec(spec)
+            for base_name in ("Zero", "Jiuyuan", "Hotori", "Nanally"):
+                setattr(mod, base_name, getattr(char_modules[f"src.char.{base_name}"], base_name))
+            spec.loader.exec_module(mod)
+            char_modules[spec.name] = mod
+            impl_classes[row["impl_id"]] = getattr(mod, row["class"])
+
+        identified_seq = [("cid_z", 0.99), ("cid_j", 0.99), ("cid_h", 0.99), ("cid_n", 0.99)]
+        factory = SimpleNamespace(
+            get_char_implementation_class=impl_classes.get,
+            get_char_feature_by_pos=lambda task, index, frame=None, scale_box=1.1: (index, None, None),
+            identify_char=lambda task, mgr, crop, prev: identified_seq[crop],
+            get_char_by_id=lambda task, index, cid, conf, impl_id=None: (index, cid, conf, impl_id),
+        )
+        realm = Mock()
+        realm.TracklessRealmTask = BaseHost
+        realm.KEEP_SUPPLY = "保持现状"
+        realm.ROUTE_SPECIAL = "限时环线"
+        realm.TERMINAL_ROWS = {"上行线": 300}
+        modules = {
+            **char_modules,
+            "ok": SimpleNamespace(safe_get=lambda seq, idx: seq[idx] if 0 <= idx < len(seq) else None),
+            "src.char.core.CharFactory": factory,
+            "src.char.custom.CustomCharManager": SimpleNamespace(CustomCharManager=lambda: manager),
+            "src.events": Mock(),
+            "src.sound_trigger.SoundCombatContext": Mock(),
+            "src.tasks.NTEOneTimeTask": Mock(),
+            "ok_import.trackless_realm.trackless_realm": realm,
+        }
+        import runpy
+
+        with chdir(self.root), patch.dict(sys.modules, modules):
+            ns = runpy.run_path(str(tmp_script))
+            task = ns["Task"]()
+            task.frame = object()
+            task.chars = []
+            task._target = task._rotation_line = "上行线"
+            ns["arm_benchmark"](task, ns["BENCHMARK_PLAN"])
+            self.assertEqual(
+                task._benchmark_overrides["上行线"],
+                plan["selections"]["上行线"]["overrides"],
+            )
+            loaded = task._load_team(4)
+            self.assertEqual(
+                loaded,
+                [
+                    (0, "cid_z", 0.99, "external:zjhn11/zero"),
+                    (1, "cid_j", 0.99, "external:zjhn11/jiuyuan"),
+                    (2, "cid_h", 0.99, "external:zjhn11/hotori"),
+                    (3, "cid_n", 0.99, "external:zjhn11/nanally"),
+                ],
+            )
+            identified_seq = [("cid_j", 0.99), ("cid_z", 0.99), ("cid_h", 0.99), ("cid_n", 0.99)]
+            with self.assertRaisesRegex(RuntimeError, "in-game lane roster"):
+                task._load_team(4)
+            identified_seq = [("cid_z", 0.99), ("cid_j", 0.99), ("cid_h", 0.99), ("cid_ni", 0.99)]
+            with self.assertRaisesRegex(RuntimeError, "in-game lane roster"):
+                task._load_team(4)
+            identified_seq = [("cid_z", 0.99), ("cid_j", 0.99), ("cid_h", 0.99), ("cid_n", 0.99)]
+            manager.get_team_selection.return_value = {"fixed_slots": [{"char_id": "cid_z"}], "auto_match": False}
+            with self.assertRaisesRegex(RuntimeError, "fixed team"):
+                task._load_team(4)
+            manager.get_team_selection.return_value = {"fixed_slots": [], "auto_match": False}
+            task._benchmark_overrides = {}
+            self.assertEqual(task._load_team(4), [("super", 4)])

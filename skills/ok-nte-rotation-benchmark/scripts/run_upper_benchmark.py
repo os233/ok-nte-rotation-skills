@@ -3,8 +3,6 @@
 import os
 from collections import deque
 
-from rotation_guard import arm_benchmark, capture_rotation, rotation_receipt
-
 from ok_import.trackless_realm.trackless_realm import (
     FORMATION_AVATAR_X,
     FORMATION_AVATAR_Y,
@@ -16,6 +14,13 @@ from ok_import.trackless_realm.trackless_realm import (
     TracklessRealmTask,
     formation_slot_has_avatar,
 )
+from rotation_guard import (
+    arm_benchmark,
+    benchmark_setting,
+    capture_rotation,
+    half_presets,
+    rotation_receipt,
+)
 from src.events import communicate
 from src.sound_trigger.SoundCombatContext import SoundCombatContext
 from src.tasks.NTEOneTimeTask import NTEOneTimeTask
@@ -25,17 +30,24 @@ EXPECTED_PRESETS = None
 EXPECTED_ROTATIONS = {}
 
 
-def _setting(key, default, low, high, convert=int):
-    name = "OK_NTE_BENCH_" + key
-    raw = os.getenv(name, str(default))
-    message = f"{name} must be {convert.__name__} in [{low}, {high}]"
-    try:
-        value = convert(raw)
-    except ValueError:
-        raise ValueError(message) from None
-    if not low <= value <= high:
-        raise ValueError(message)
-    return value
+def verify_upper11_plugin(project):
+    """Reject stale loaded station and party hooks even if the installed file was replaced."""
+    import sys
+    from types import CodeType
+
+    path = project / "ok_import/trackless_realm/trackless_realm.py"
+    module = sys.modules[TracklessRealmTask.__module__]
+    if (os.path.realpath(module.__file__) != str(path)
+            or module.TracklessRealmTask is not TracklessRealmTask):
+        raise RuntimeError("unexpected trackless plugin origin")
+    code = compile(path.read_bytes(), str(path), "exec", dont_inherit=True)
+    body, = (c for c in code.co_consts if isinstance(c, CodeType)
+             and c.co_name == "TracklessRealmTask")
+    methods = {c.co_name: c for c in body.co_consts if isinstance(c, CodeType)}
+    for name in ("run_station", "start_station", "_check_station_team", "_benchmark_portraits_match"):
+        live = vars(TracklessRealmTask)[name]
+        if live.__globals__ is not vars(module) or live.__code__ != methods[name]:
+            raise RuntimeError("loaded trackless plugin differs from installed source")
 
 
 class _CombatExecutorView:
@@ -69,9 +81,10 @@ class Task(TracklessRealmTask):
 
     def load_config(self):
         """Keep the MCP task's temporary settings in memory."""
-        if not EXPECTED_ROTATIONS.keys() <= self.default_config.keys():
+        rotations = getattr(self, "_native_rotations", EXPECTED_ROTATIONS)
+        if not rotations.keys() <= self.default_config.keys():
             raise RuntimeError("Installed plugin lacks the requested rotation settings")
-        self.config = {**self.default_config, **EXPECTED_ROTATIONS}
+        self.config = {**self.default_config, **rotations}
 
     def reset_to_start(self):
         pass
@@ -82,10 +95,19 @@ class Task(TracklessRealmTask):
     def _rotation_rows(self):
         return ("上行线",)
 
+    def _sample_lower_avatar_slots(self):
+        self.next_frame()
+        y = FORMATION_AVATAR_Y["下行线"] - 8
+        return [
+            slot for slot, x in enumerate(FORMATION_AVATAR_X, 1)
+            if formation_slot_has_avatar(self._avatar_crop(x, y, FORMATION_SLOT_RADIUS))
+        ]
+
     def ensure_preset_formation(self, *, lines=("上行线",)):
         if self._lower_team is None:
             if lines != ("上行线",):
                 raise ValueError("Upper half only")
+            self._lower_avatar_slots_before = self._sample_lower_avatar_slots()
         else:
             if lines not in (("上行线",), ("上行线", "下行线")):
                 raise ValueError("Expected upper line first, optionally followed by lower line")
@@ -94,13 +116,8 @@ class Task(TracklessRealmTask):
             return False
         if self._lower_team is not None:
             return True
-        y = FORMATION_AVATAR_Y["下行线"] - 8
         for _ in range(2):
-            self.next_frame()
-            self._lower_avatar_slots = [
-                slot for slot, x in enumerate(FORMATION_AVATAR_X, 1)
-                if formation_slot_has_avatar(self._avatar_crop(x, y, FORMATION_SLOT_RADIUS))
-            ]
+            self._lower_avatar_slots = self._sample_lower_avatar_slots()
             if self._lower_avatar_slots:
                 return True
         raise RuntimeError("未识别到下行角色, 请用 --lower 指定与上行不重叠的预设")
@@ -249,29 +266,16 @@ class Task(TracklessRealmTask):
         exit_after_upper = os.getenv("OK_NTE_BENCH_EXIT_AFTER_UPPER", "1")
         if exit_after_upper not in ("0", "1"):
             raise ValueError("OK_NTE_BENCH_EXIT_AFTER_UPPER must be 0 or 1")
-        station = _setting("STATION", 12, 1, ROUTE_STATION_COUNT[ROUTE_SPECIAL])
+        plan = getattr(self, "_native_plan", BENCHMARK_PLAN)
+        station, team, lower_team = half_presets(
+            "upper", plan, getattr(self, "_native_presets", EXPECTED_PRESETS),
+            ROUTE_STATION_COUNT[ROUTE_SPECIAL], PRESET_MIN_TEAM, PRESET_MAX_TEAM,
+        )
         if station == 12 and hasattr(TracklessRealmTask, "_run_terminal"):
             raise ValueError("Three-lane terminal requires independent records, not a half run")
-        team = _setting("UPPER_TEAM", 1, PRESET_MIN_TEAM, PRESET_MAX_TEAM)
-        lower_team = None
-        if os.getenv("OK_NTE_BENCH_LOWER_TEAM", "").strip():
-            lower_team = _setting("LOWER_TEAM", 2, PRESET_MIN_TEAM, PRESET_MAX_TEAM)
-        self._timeout = _setting("COMBAT_TIMEOUT", 360, 1, self.COMBAT_MAX_TIME)
-        self._interval = _setting("POLL_INTERVAL", 2.0, 0.3, 60, float)
-        if lower_team == team:
-            raise ValueError(
-                f"OK_NTE_BENCH_LOWER_TEAM must be {PRESET_MIN_TEAM}-{PRESET_MAX_TEAM} "
-                "and different from upper"
-            )
-
-        if EXPECTED_PRESETS is not None:
-            if EXPECTED_PRESETS != (station, team, lower_team):
-                raise ValueError("MCP station or team differs from submitted plan")
-            if os.getenv("OK_NTE_BENCH_ALLOW_LEAVE_STATION", "0") != "0":
-                raise ValueError("Guarded submission cannot abandon an existing challenge")
-            if exit_after_upper != "1":
-                raise ValueError("Guarded submission requires automatic exit")
-        arm_benchmark(self, BENCHMARK_PLAN)
+        self._timeout = benchmark_setting("COMBAT_TIMEOUT", 360, 1, self.COMBAT_MAX_TIME)
+        self._interval = benchmark_setting("POLL_INTERVAL", 2.0, 0.3, 60, float)
+        arm_benchmark(self, plan)
         original = self.config
         self._confirm_dialog_stuck = 0
         self._preset_baselines = {}
@@ -284,6 +288,7 @@ class Task(TracklessRealmTask):
         try:
             self.config = {**original, self.CONF_ROUTE: ROUTE_SPECIAL, self.CONF_UPPER_TEAM: team}
             self._lower_team = lower_team
+            self._lower_avatar_slots_before = None
             self._lower_avatar_slots = None
             if lower_team is not None:
                 self.config[self.CONF_LOWER_TEAM] = lower_team
@@ -302,11 +307,12 @@ class Task(TracklessRealmTask):
                 "station": station,
                 "upper_team": team,
                 "lower_team": lower_team,
+                "lower_avatar_slots_before": self._lower_avatar_slots_before,
                 "lower_avatar_slots": self._lower_avatar_slots,
                 "combat_timeout": self._timeout,
                 "poll_interval": self._interval,
                 "loaded_chars": self._loaded,
-                **rotation_receipt(self, BENCHMARK_PLAN),
+                **rotation_receipt(self, plan),
                 "exit_sec": self._exit_sec,
                 "sound": sound,
                 "sound_actions": self.sound_action_seq,

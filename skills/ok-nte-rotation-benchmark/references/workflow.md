@@ -1,7 +1,28 @@
 # 测轴和验轴操作
 
 - 只读已有记录，直接去[三路复盘](#三路终点站)、[双半场验收](#3-离线验收与多轮比较)或[历史对比](history.md)。离线命令只访问本机文件。缺编排工具时先做不依赖它的检查。
-- 需要实机时，先按 [SKILL.md](../SKILL.md) 核实授权、占用和配置，再选[单路](#单路测轴)或[双半场](#1-预检和单次提交)。服务只按需[启动](#显式启动测轴服务)。已拿到 ID 时直接续查，禁止重投。
+- 需要实机时，先按 [SKILL.md](../SKILL.md) 核实授权、占用和配置，优先使用下文的[统一测轴入口](#统一测轴入口)，兼容入口见[单路](#单路测轴)或[双半场](#1-预检和单次提交)。服务只按需[启动](#显式启动测轴服务)。已拿到 ID 时直接续查，禁止重投。
+
+## 统一测轴入口
+
+`workflow.py run` + `scripts/run_benchmark.py` 是 10 / 11 / 12 层共用的单一测轴入口（默认 `--station 12 --scope single --lane upper`；传 `--scope all` 时 10/11 层自动双半场、12 层自动三路）。
+
+1. **自动进图**：从站台出发时复用插件 `ensure_route_panel(ROUTE_SPECIAL)` 自动找幽灵号乘务员按 F 打开路线图并选中目标层（必要时回退节点点击）；若停在其他层准备页会先关闭再重进；已在站内默认拒绝退出，仅在获用户明确授权时传 `--allow-leave-station`（无需重启 MCP）。
+2. **先扫当前行已有 4 槽**：连续两帧逐槽匹配指定预设对应的四人名单——一致就跳过套队（`formation_action=matched_existing`）；不一致或缺人就套用指定预设队伍（`applied_preset_<N>`）。若 12 层未重置时游戏锁定不允许改队，安全报错中止且**绝不擅自重置**。
+3. **缺头像自动导向 `prepare`**：预检先核对指定预设 4 槽角色和头像特征，缺项时退出码 2 返回 `next="prepare"` 和 `missing_slots`。
+4. **角色中心自动配轴（零改 `db.json`）**：优先级为显式 `--rotation` → `TracklessRealmTask.json` 已绑定的预设方案（错序/空 `char_id` 走内存覆盖，不一致直接报错）→ 原生 `auto_match_team` → 静态 AST 匹配角色中心唯一方案（含 `auto_match_team=false` 与工坊空 `char_id`）→ 个人默认实现。仅多套候选冲突时列出 `candidates` 停下。
+5. **CLI 默认不重置 vs A/B 测轴重置规范**：CLI 默认不重置以保护已有进度；已有保存成绩时默认不重置直接进战并持续采样 `read_station_timer()`（注意：Run #6 实测宿主 `handle_confirm_dialog()` 会在不重置复跑结束时自动点击覆盖确认弹窗）。做第 12 站单路 A/B 测轴时，推荐每局显式传 `--reset-lane <目标路>`（单路约 4.5s、统一使用精确游戏保存分且无弹窗冲突）；首次存在跨路角色/弧盘/空幕占用时传 `--reset-lane all` 或重复 `--reset-lane`，于备队与开战前集中逐路双帧核对确认框并前置清空所有授权且非空的路线（单路与 `--scope all` 均支持；10/11 双半场拒绝 `--reset-lane`）。遇占用弹窗时双帧确认后立即中止（`RoundAbort: station loadout conflict`），绝不代点弹窗「重置并继续挑战」。
+6. **12 层测轴结束后自动「结束行程」回到站台**：读取并打印 `TERMINAL after=...` 后，脚本保留最后出战行线并临时将 `_settlement_verified=False`，调用宿主 `exit_run()` 关闭准备页 → 交互浮游小姐点击「结束行程」 → 双帧复核站台 HUD（无行线、无波次、无准备页与路线图且队伍 HUD 可见），回执写入 `exited_to_platform=true` 与 `exit_sec`。旧日志缺少退出字段时复盘仍向后兼容；新运行显式为 `false` 时 `review` 会列入 `inspect_ids`、`resume` 判 `accepted=false`。
+
+```powershell
+$online = @($flow, '--project', $ProjectRoot, '--cli', $McpCli)
+# 默认第 12 层上行单路（preset 2）
+$one = @('run', '--preset', '2', '--roster', '零', '九原', '浔', '娜娜莉')
+$check = & $ProjectPython @online @one | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $check.state -ne 'ready') { throw '预检未通过' }
+$job = & $ProjectPython @online @one --execute --expected-pid $check.pid --expected-latest $check.latest_id --expected-plan $check.plan_id | ConvertFrom-Json
+& $ProjectPython @online resume $job.run_id
+```
 
 ## 设置路径
 
@@ -17,16 +38,32 @@ $flow = Join-Path $SkillRoot 'scripts/workflow.py'
 
 双半场先在大世界切队之前按[头像与练度准备](prepare.md)列出缺项。普通 `submit` 预检返回 `next=prepare` 时也走此流程。清单不代表游戏授权。已提交或回执不明时只查原记录。
 
+## Skyreach 0.8.0 日常推荐路径
+
+**管理员游戏走项目本地管理员 MCP 通道。** 主会话派单不附带 `pc` 窗口绑定（任务级 `pc` 仅面向非提权窗口）；实机预检与单次挑战直接复用已核实的在线管理员 MCP，离线且获授权时按 `admin_mcp/start_admin_mcp` 拉起同项目服务。
+
+1. **按是否触发 MCP 写入或改配置三档分流**：
+   - **纯离线复盘 / 纯只读诊断**（不触发 `warmup`、不调用 `run`/`submit`/`lane` 预检、不跑 `run-task`/`run-code`）：派给项目新会话，不带 `pc`，使用 `work="read"`、`dispatch="confirm"`，严禁在项目目录创建或修改任何文件。
+   - **实机测轴（默认，会触发 `warmup` / `run` / `submit` / `lane` / `--execute`）**：外部管理员 MCP 在取帧预检和实机运行时**必然向 `.gitignore` 忽略的 `logs/mcp/` 写入运行产物**（`logs/mcp/observations/*.png`、`logs/mcp/<run_id>/{status.json,run.log,benchmark.json}`）。若使用 `work="read"`，Skyreach 注入的 `Do not change, create or delete files of the project` 系统约束会与这些运行留痕冲突并导致严格执行器在开战前暂停。**日常实机测轴推荐改用串行 `work="edit"` + 显式传入已核实的当前本地 `branch`**（如 `branch="dev"`；不传 `parallel` 和 `merge="hold"`，无并发占用时留在真实本地目录、不建 Git worktree，保留 `.venv`、`launch_mcp.py`、`ok_import`、`logs/mcp` 与新会话私有网关 `admin_mcp`），使用 `dispatch="confirm"`、不带 `pc`，每次派单、追加、续派、重试均逐次确认；并在任务卡内写死**业务禁改边界**：严禁创建、修改或删除任何 Git 跟踪文件、`user_data/custom_chars/db.json`、`user_data/backups/*`、`configs/*`、插件或 Skill 源码，不改变 `git status -sb`、不切分支、不提交；明确允许已核实的外部管理员 MCP 在 `logs/mcp/` 下写入本次观测与运行产物且收尾保留勿删。第 12 站三路单路优先用 `run`（或兼容 `lane`）内存判轴（必要时传 `--rotation`），零改配置即可单卡闭环。
+   - **明确授权持久化改配置**（如为日常 GUI 永久改写 `db.json`）：绝不混入 `work="read"`；同样走串行 `work="edit"` 并显式传入已核实的当前本地 `branch`（如 `branch="dev"`），或在测轴卡前独立完成。MCP 在线时改 `db.json` 必须通过运行中进程的 `CustomCharManager` 同步内存缓存与磁盘。
+2. 先查本轮原记录，有 ID 只续查，回执不明禁止补投。用宿主解释器依次执行编排 CLI 的 `guide --skyreach`、`preflight --check-mcp --target-exe HTGame.exe`、`assert-idle --check-mcp`。核对项目、PID、启动时间、目标、输入权限和独占。优先复用在线空闲的管理员 MCP，外部 `start_receipt=mismatch` 实例不关闭、不重启。占用或归属不明时停查。
+3. 仅确认无合适在线服务且获准启动时，按编排 Skill 使用 `admin_mcp/start_admin_mcp`，传 `config="src.config:config"`，由用户本人在 Skyreach 单次确认。缺工具、拒绝、失败或结果不明即停，不用下文的普通启动命令兜底。上线后重做第 2 步。
+4. **核对用户亲自确认的测轴卡。** 串行 `work="edit"` 仅用于避开 Skyreach 只读系统文案与 `logs/mcp/` 运行留痕的冲突，不授予修改项目源码、用户配置或 `db.json` 的权限；实机操作与零改配置边界以卡内明示授权为准。外部管理员 MCP 在 `.gitignore` 忽略的 `logs/mcp/` 下写入观测截图、`status.json`、`run.log` 和 `benchmark.json` 属于正常执行证据，不视为修改项目文件，收尾须保留勿删。若收到的却是 `work="read"` 实测卡且存在只读零创建冲突，不强行绕过，停在提交前并回报改用串行 `work="edit"` + 本地 `branch` 确认卡。普通派单、仅批准 `start_admin_mcp` 或纯只读诊断卡均不授权取帧、输入、挑战、退站、重置或改队；纯诊断卡只做指定的只读检查后回报，不运行会取帧的测轴预检。
+5. 卡内须明确站点、行线、四槽名单、轴版本、仅执行 1 次、退站或不重置以及允许外部 MCP 写 `logs/mcp/` 但禁改源码/配置/`db.json` 等边界。第 2 步三项检查通过，且目标窗口、原编队和所需操作符合卡内范围时，直接通过已核实的管理员 MCP 预检与单次提交，不要因 `logs/mcp/` 运行产物中止提交。范围缺失、环境或预检不符，或需未授权操作（如重置成绩、改 `db.json` 或加跑）时，停止并回报。
+6. 推荐用[统一测轴入口](#统一测轴入口) `workflow.py run`（兼容旧双半场 `workflow.py submit --mode upper` 与旧三路 `workflow.py lane --lane ...`）。预检通过且计划和四槽与卡内一致后加 `--execute`，绑定原 `--expected-plan`、`--expected-pid`、`--expected-latest` 只投一次。用 `resume` [按 ID 续查](#2-按-id-续查)（会自动识别 12 层单路/全站三路与双半场），双半场终态后用 `summarize_benchmark.py` 汇总并按[编队收尾](#编队收尾)分项核验，三路用 `terminal`/`focus` 复盘。
+
 ## 单路测轴
 
-用 `lane` 单独测限时第 12 站的上行（upper）、中行（middle）或下行（lower）。指定一路无需先通关其他路线。每次只跑一局，完成后留在准备页。采用游戏已保存的四人和当前角色实现，不套用预设，不自动换装、不按 X、不花羽毛、不领赏。记录现有被动增益，比较时保持相同条件。
+用 `lane` 单独测限时第 12 站的上行（upper）、中行（middle）或下行（lower）。指定一路无需先通关其他路线。每次只跑一局，完成后留在准备页。采用游戏已保存的四人，不套用预设，不自动换装、不按 X、不花羽毛、不领赏。判轴优先级为：显式 `--rotation <方案名>` → 宿主已启用的完整自动匹配或有效角色默认 → 静态 AST 按角色身份在内存匹配唯一已安装方案（多候选时优先用本路在 `configs/TracklessRealmTask.json` 已配置的绑定消歧；仍有歧义或无匹配时退出码 2 并返回含 `candidates`、`auto_match_team`、`configured_lane_binding` 的结构化 JSON，不盲猜、不改盘）。内存判轴在战斗加载时仍强制调用 `identify_char` 实识别四格 HUD 头像并逐槽校验源码哈希，全程不修改 `db.json`。记录现有被动增益，比较时保持相同条件。
 
-1. 核对用户授权、当前游戏槽序、角色头像特征、目标插件和窗口。单路不读取指定方案，缺少头像特征会在重置前停止。`lane_plugin` 会检查插件清单的三段式版本号和源码中的 `_challenge_terminal_line` 入口。仅有版本号不足以确认兼容。升级插件后确认 MCP 实际加载版本。不要用满星成绩做未授权的试跑。重置会清除本路旧成绩，后续失败不会自动恢复。
-2. 从简中路线图或终点站准备页开始。按[启动说明](#显式启动测轴服务)核实独占 MCP。单路冷启动用 `start --mode lane --check-only` 检查权限，不传站号或预设。提交时才把计划写入临时任务，不依赖旧双半场环境变量。下面这一步会联机预检中行，尚未提交挑战。
+1. 核对用户授权、当前游戏槽序、角色头像特征、目标插件和窗口。缺少头像特征会在重置前停止。`lane_plugin` 会检查插件清单的三段式版本号和源码中的 `_challenge_terminal_line` 入口。仅有版本号不足以确认兼容。升级插件后确认 MCP 实际加载版本。不要用满星成绩做未授权的试跑。重置会清除本路旧成绩，后续失败不会自动恢复。
+2. 从简中路线图或终点站准备页开始。按[启动说明](#显式启动测轴服务)核实独占 MCP。单路冷启动用 `start --mode lane --check-only` 检查权限，不传站号或预设。提交时才把计划写入临时任务，不依赖旧双半场环境变量。下面这一步会联机预检中行，尚未提交挑战（需要显式指定内存方案时追加 `'--rotation', '方案名'`）。
 
 ```powershell
 $online = @($flow, '--project', $ProjectRoot, '--cli', $McpCli)
 $one = @('lane', '--lane', 'middle', '--roster', '零', '九原', '浔', '娜娜莉')
+# 多候选歧义或要锁定特定已安装方案时，在内存指定（不改 db.json）：
+# $one += @('--rotation', '轨外11上行 零九浔娜', '--roster-version', '1.0.0')
 $check = & $ProjectPython @online @one | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or $check.state -ne 'ready' -or $check.submitted -ne $false -or !$check.pid -or !$check.latest_id -or !$check.plan_id) {
     throw '预检未通过，请核对窗口和服务'
@@ -73,11 +110,15 @@ $job.run_id
 ### 编队收尾
 
 1. 开跑前记录站点准备页两行的槽序，另记游戏预设、角色中心自动匹配状态和预设战斗轴绑定。只测上行也可能移走下行的同名角色。核对这一影响是否符合本轮授权，保留原图供本机复核。
-2. 未指定下行预设时，`lower_avatar_slots` 记录套队后、进战前在同一帧识别到头像的下行位置，按 1–4 编号。例如 `[1, 2, 4]` 表示第三格未检出头像。只检测占位，不识别身份。旧记录或未采集时为 null。即使四格都有头像，仍需核对角色和顺序。
-3. `formation_review_ids` 列出需要复查的上行局。任务终态、服务空闲、`exited_to_platform`、本机配置恢复和站内编队恢复应分别验收。任务失败也可能已经换人。多轮共用同一编队时保存首轮原图和最终画面。
-4. 已获操作授权时，退站后核对同一站点。恢复后退出编辑页，再次打开准备页，按原图逐格比较。第 10 站曾在编辑页八格全部匹配，重开后下行第三格仍为空。若未保留、证据不足或用户要求停止，明确报告残留槽位或未核实项。不得为保存编队另开挑战、打下行、重置成绩或覆盖游戏预设。
+2. **套队前后只比占位。** 未指定下行预设时，`lower_avatar_slots_before` 在已打开的准备页上只读采一帧，无额外点击。`lower_avatar_slots` 仍为套队后、进战前在同一帧检出头像的位置（1–4），首帧全空才重查一次。`[]` 表示该帧未检出头像，缺采样为 `null`。例如 `[1, 2, 3, 4]` 变为 `[1, 2, 4]` 表示第三格不再检出头像。
+3. `lower_avatar_slots_changed` 比较位置，`lower_avatar_count_decreased` 比较检出数量。同人数换位仅前者为真，旧记录等缺任一帧时两者均为 `null`。`review` 的 `formation_review` 分列 `changed_ids`、`decreased_ids` 和 `unknown_ids`。`formation_review_ids` 保留所有上行局，包括占位相同、指定下行预设或证据不足的局。失败也可能已经换人。任务终态、服务空闲、`exited_to_platform`、本机配置恢复和站内编队恢复分别验收。
+4. **退站后重开核验身份需明确授权。** 脚本默认不增加退站后点击，`post_exit_identity=unverified`。即使四格都有头像，也不能证明角色、顺序或保存结果。获准后重开同站准备页，按原图逐格核对两行。另获恢复授权才可调整，退出编辑页后须重开准备页再比。第 10 站曾在编辑页八格全部匹配，重开后下行第三格仍为空。多轮保留首轮原图和最终画面。若未保留、证据不足或用户叫停，报告残留槽位或未核实项。不得为保存编队另开挑战、打下行、重置成绩或覆盖游戏预设。
 
 ## 显式启动测轴服务
+
+Skyreach 项目派单走[日常推荐路径](#skyreach-080-日常推荐路径)，跳过本节启动命令。仅在其他获准环境使用下方命令。离线时按提示检查 GUI 的 MCP 开关、隔离配置和开发版 Admin 快捷方式的虚拟环境、入口与起始目录。未确认归属、权限或旧启动恢复时不启动或接管。已有服务需核对项目、PID、启动时间、最新记录、在线空闲和实际游戏窗口，外部 GUI 不凭旧回执关闭。
+
+普通 GUI 服务可直接按下方双半场预检确认计划。任务按本次计划取站点、上行和下行，不回写服务环境。显式启动参数有冲突时会在游戏操作前停止，包括计划指定下行但服务显式留空的情况。单上行须关闭常驻自动战斗，禁止放弃已有挑战，转下行时自动退出。回执不明只查原 ID。
 
 国服冷启动按 MCP 编排技能的「官方启动器后台点击」操作。仅从官方启动器进入，新窗口通过保护后，在 MCP 离线时执行下方命令。将 `$newFolder` 设为本轮启动目录，`$desktopPid` 设为 ok-use 服务 PID，重启后重新核实。
 
@@ -112,17 +153,58 @@ if ($LASTEXITCODE -ne 0) { throw 'Input preflight failed' }
 
 离线复盘时先看启动、截图准备、按键投递、战斗、退站分别走到了哪一步。切人超时会令宿主跳过目标角色。该标记不能证明角色实际倒地。复活确认框与超时需要分别计数，必要时查看同一时段的画面。
 
+汇总跳过 `--- Logging error ---` 到 `Arguments:` 的日志写入异常块，遇下一条正常时间戳提前恢复统计。块内源码与 `Message:` 可能重复原事件，原始日志保留供排查。真实任务 ERROR 和 WARNING 仍计入 `issues`。
+
 每局 `diagnostics.alerts` 统计 `input_access_denied`、`capture_unsupported`、`switch_timeout`、`revive_prompt` 与 `other_death_marker` 日志行。重复报错行不等于独立故障次数。`diagnostics.switches` 汇总血条变化和槽位回退确认次数。以上告警进入 `inspect_ids`，`accepted` 只说明验收证据满足要求。必须结合 `log_available`、通关和退站结果判断。
+
+## 单次上行交接诊断
+
+**专项扩展。** 本节 `skyreach-upper` 和下节 `submit_upper11` 仅在用户明确限定 Skyreach 主会话原生直连，且已部署定制 Skyreach 构建、支持扩展的新版 ok-script 与可信签名器时适用。限定直连而缺条件就停止，不切换提交路径。日常项目派单直接走[标准预检](#1-预检和单次提交)。
+
+先核对本轮进度。已有明确归属的 `run_id` 就[按 ID 续查](#2-按-id-续查)，即使服务已空闲也不要补投。编排明确拦截时返回 `blocked` 和 `submitted=false`，先查交接条件。投递后超时、回执矛盾或 `submitted=null` 时只查原记录。若有 `candidate_run_id`，用编排工具 `recover --run-id ID` 核对归属。只有提交前的记录 ID 时用 `recover --after ID` 找候选。点号表示之前没有记录，不能用作查询 ID。候选未确认归属前不再投递。
+
+本轮尚未投递且允许在线只读检查时，复用同一项目的在线服务及现有连接。用本轮 `guide --skyreach` 成功结果核对项目、服务 PID、启动时间、目标游戏 PID、权限和独占。缺项、记录待查或实例不一致就停止。原生连接回执和调用批准需分别核对，连接成功不授予取帧、输入、开战或退站权限。
+
+当原生任务入口仅接受 `run_task(file_path)` 时，以下示例只诊断一次上行。按[设置路径](#设置路径)设置变量，`$guide` 为本轮已核实的结果，`$connectedPid` 来自本轮原生连接回执，缺该证据时省略 `--connected-pid`。按本轮已审查的轴包填写四槽实现，不能从待核配置反推目标。
+
+```powershell
+if ($guide.state -ne 'idle' -or $guide.next -ne 'verify_window_and_preflight' -or
+    -not $guide.PSObject.Properties['latest_record']) { throw '核对本轮服务和原记录' }
+$latest = if ($null -eq $guide.latest_record) { '.' } else { $guide.latest_record.run_id }
+$stamp = $guide.process_start_time.ToString('R', [cultureinfo]::InvariantCulture)
+$checkUpper = @('skyreach-upper', '--station', '11', '--upper', '2',
+    '--upper-roster', '零', '九原', '浔', '娜娜莉', '--upper-version', '1.0.0',
+    '--expected-impl', 'external:zjhn11/zero', 'external:zjhn11/jiuyuan',
+    'external:zjhn11/hotori', 'external:zjhn11/nanally',
+    '--expected-pid', $guide.pid, '--expected-start', $stamp, '--expected-latest', $latest,
+    '--game-pid', $guide.input_permissions.target_pid, '--connected-pid', $connectedPid)
+& $ProjectPython -B -X utf8 $flow --project $ProjectRoot --cli $McpCli @checkUpper
+```
+
+- 退出码 2 表示交接未核实。按错误核对原连接、权限、最新记录、绑定和头像，不刷新参数自动重试。退出码 3 表示只读计划校验通过，但原生路径仍受阻。核对 `sources`、`portraits` 和插件哈希。`diagnostic_id` 不能用于 `--expected-plan`。
+- `--native-call` 仅记录本轮原生调用的确认情况，默认 `unknown`。只按真实回执填写 `denied` 或 `approved`，拒绝即停。它和 `--connected-pid` 都不授予权限。即使两项齐全，文件路径接口也无法单独完成计划绑定、监测和投递前复核。不要重连、导出临时文件、发送代码或换通道代投。
+- 原生直连需提供受确认的单次上行入口，能在可信端绑定并复核同一计划、实例、最新记录、独占及新帧，套用四槽校验和监测，仅投递一次并返回运行 ID。一次提交只用一种获准路径。收到新 ID 仅表示已提交，入战、上行完成、进入下行及退站都要另核实。
+
+### 限时第 11 站原生单次提交
+
+只读诊断继续使用上面的 `skyreach-upper`，不取帧、不投递，成功核对本地计划仍返回 3。原生仅有通用工具时保持 `guarded_upper_submission` 缺失。出现 `native_tool=submit_upper11` 只证明服务声明了能力，仍缺 `trusted_single_call_approval`。锁定版服务默认不挂载。带扩展的开发版可用同一原生会话的只读 `inspect_upper11` 获取计划，见[原生调用与隔离验收](upper11-native.md)。主会话必须核对编排 Skill 中的可信接入条件和本轮原生发现结果。
+
+1. 逐项核实本轮服务与游戏身份、输入权限、独占、最新记录、无未明投递。另获窗口授权后检查当前站点、进度、原编队、可退站条件及恢复点。常驻自动战斗和全局固定队必须关闭。核对安装插件 1.0.21（5899E877…CFE3B69）、预设 2、上行零九原浔娜娜莉四槽头像、实现 ID、类、版本 1.0.0 和 SHA256。仅允许经审核的 zjhn11。
+2. 发现、连接和本轮工具调用分别核权。由用户在原生界面确认本次取帧、输入、一次第 11 站上行及转下行立即退站。只向可信专用工具传本轮 `diagnostic_id`。禁止发送代码或路径。宿主在批准、取帧、排队、开战前复核，准入窗口 30 秒，超时停止。任何未知回执只查原记录，不刷新参数补投。
+3. `submitted=true` 加新 `run_id` 仅证明入队。用 `resume ID` 查终态，核对同 ID 的 status.json、run.log、benchmark.json 摘要及焦点记录。分别核对插件站点调用、实际上场四槽及各角色动作、HUD 用时、上行结果、下行交接与退站。缺某角色动作证据需单列。不得打下行、重置、消费或领奖。最后核对空闲、进度、原队、绑定、插件及配置差异，按本轮恢复授权收尾。
+
+隔离联调用宿主虚拟环境，工作目录为临时目录，模块搜索路径包含宿主根、两 Skill 的 scripts 和测轴 tests。执行 `python -B -X utf8 -m unittest tests.TestUpper11MCP upper11_integration.Integrated`。内存注册表、真实任务运行器配模拟设备、批准核验器和插件，未验证真实原生链路。
 
 ## 1. 预检和单次提交
 
 本节只用于双半场站。`submit` 和单路的 `lane` 不加 `--execute` 时均会检查在线实例、空闲和输入权限，并调用 `warmup` 获取非缓存截图。它们不会开始挑战。请勿将这些命令用于离线检查。
 
-先记录已验证包、候选包版本和本轮唯一变量。核实授权、窗口、路线图、槽位、装备、实现和声音开关。服务启动前设置站点及预设，示例假定第 11 站已确认是双半场、上行队伍 6、下行变量留空。上行单测还须关闭常驻自动战斗。
+先记录已验证包、候选包版本和本轮唯一变量。核实授权、窗口、路线图、槽位、装备、实现和声音开关。示例假定第 11 站已确认是双半场，使用上行预设 2，不指定下行，常驻自动战斗和全局固定队均关闭。只测上行时保持同一份 `$plan` 至本次提交结束。
 
 ```powershell
 $online = @($flow, '--project', $ProjectRoot, '--cli', $McpCli)
-$plan = @('submit', '--mode', 'upper', '--station', '11', '--upper', '6', '--upper-roster', '角色一', '角色二', '角色三', '角色四')
+$plan = @('submit', '--mode', 'upper', '--station', '11', '--upper', '2',
+          '--upper-roster', '零', '九原', '浔', '娜娜莉', '--upper-version', '1.0.0')
 $check = & $ProjectPython @online @plan | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or $check.state -ne 'ready' -or $check.submitted -ne $false -or !$check.pid -or !$check.latest_id -or !$check.plan_id) {
     throw '预检未通过，请核对窗口和服务'
@@ -134,12 +216,9 @@ $check
 
 将示例名换为角色中心的唯一名称或 ID，按 HUD 槽序填写。全站另传 --lower-roster 和下行四人。显式绑定的四个角色 ID 齐全时可以省略该行名单。未绑定、工坊空角色槽和终点站必须提供名单。示例只描述已核实的目标，不能由编号推断阵容。
 
-    $plan = @('submit','--mode','upper','--station','11','--upper','2',
-              '--upper-roster','零','九原','浔','娜娜莉','--upper-version','1.0.0')
+此例用本轮参数指定第 11 站上行预设 2。普通 GUI MCP 无需为此重启，已有显式服务参数必须与本轮一致。核对 teams 中的 ZeroUpper11、JiuyuanUpper11、HotoriUpper11、NanallyUpper11 和每槽 SHA-256。按需用 --upper-version、--lower-version 或单路 --roster-version 指定版本，要求四槽均有对应版本与显式或自动匹配实现。未指定时允许可核实的角色默认实现。缺少角色特征、源码、唯一实现类或指定版本证据时停止。核对 selections 中绑定和覆盖项，勿将默认轴计作指定版本。
 
-此例要求服务已按第 11 站上行预设 2 启动。核对 teams 中的 ZeroUpper11、JiuyuanUpper11、HotoriUpper11、NanallyUpper11 和每槽 SHA-256。按需用 --upper-version、--lower-version 或单路 --roster-version 指定版本，要求四槽均有对应版本与显式或自动匹配实现。未指定时允许可核实的角色默认实现。缺少角色特征、源码、唯一实现类或指定版本证据时停止。核对 selections 中绑定和覆盖项，勿将默认轴计作指定版本。
-
-核对回执中的站号、预设、PID、`latest_id` 和目标窗口。没有上次记录时 `latest_id` 返回点号，原样传入。预检读取本地配置并核对服务在线、空闲及 PID 一致性，无法看到进程内全部设置。全站将 `$plan` 换为 `@('submit','--mode','full','--station','11','--upper','3','--lower','2')`。单上行补下行阵容时也要传对应的 `--lower`。
+核对回执中的站号、预设、PID、`latest_id` 和目标窗口。没有上次记录时 `latest_id` 返回点号，原样传入。预检读取本地配置并核对服务在线、空闲及 PID 一致性，无法看到进程内全部设置。仅在另有全站授权时才用 `--mode full` 重新预检。单上行补下行阵容时也要传对应的 `--lower`。
 
 确认允许本轮输入后单独执行一次。脚本复查空闲，只提交一次临时任务。任务在游戏操作前核对服务实际站号、两队预设、`ALLOW_LEAVE_STATION=0` 和单上行 `EXIT_AFTER_UPPER=1`。参数不会改写服务环境或启动服务。
 

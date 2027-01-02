@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import runpy
 import sys
 import tempfile
@@ -7,7 +8,7 @@ import unittest
 from contextlib import chdir, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -85,6 +86,95 @@ class Workflow(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "rotation"):
                     task.load_config()
         self.assertEqual(cfg.read_bytes(), original)
+
+    def test_gui_submissions_run_with_their_own_plan_on_one_service(self):
+        from importlib.util import module_from_spec, spec_from_file_location
+
+        from rotation_fixture import install_fixture
+        from test_benchmark_entries import Host, load
+
+        db = install_fixture(self.root)
+        self.args.cli.with_name("mcp_focus.py").write_text(
+            "from contextlib import nullcontext\ndef monitor(task): return nullcontext()\n"
+        )
+        self.ready.update(latest_run=None, runs={"latest_run": None})
+        manager = Mock()
+        manager.get_team_selection.return_value = {"fixed_slots": [], "auto_match": False}
+        manager.get_team_presets.return_value = db["team_presets"]
+        manager.get_all_characters.return_value = db["characters"]
+        implementations = {}
+        modules = {
+            "src.char.custom.CustomCharManager": SimpleNamespace(CustomCharManager=lambda: manager),
+            "src.char.core.CharFactory": SimpleNamespace(get_char_implementation_class=implementations.get),
+        }
+        for path in (self.db.parent / "external_chars/team").glob("*.py"):
+            spec = spec_from_file_location("fixture_" + path.stem, path)
+            module = module_from_spec(spec)
+            module.BaseChar = object
+            modules[spec.name] = module
+            spec.loader.exec_module(module)
+            implementations["external:team/" + path.stem] = getattr(module, path.stem.upper())
+
+        entries = []
+
+        def service(args, op, *options):
+            if op != "run-task":
+                return self.ready
+            self.assertEqual(options[1:], ("--expected-pid", "4", "--expected-latest",
+                                           wf.latest_id(self.ready)))
+            entries.append(load(Path(options[0]))["Task"]())
+            latest = {"run_id": f"job{len(entries)}", "status": "succeeded"}
+            self.ready["latest_run"] = self.ready["runs"]["latest_run"] = latest
+            return latest
+
+        class ReachedStation(Exception):
+            pass
+
+        with (chdir(self.root), patch.dict(os.environ, clear=True), patch.dict(sys.modules, modules),
+              patch.object(wf, "mcp", side_effect=service), patch.object(Host, "_run_terminal", create=True)):
+            for mode, station, upper, lower in (
+                ("upper", 11, 2, None), ("upper", 7, 5, 1), ("full", 8, 4, 6),
+            ):
+                args = self.args
+                args.mode, args.station, args.upper, args.lower = mode, station, upper, lower
+                cfg = {f"预设队伍{upper}战斗轴": "A"}
+                if mode == "full":
+                    cfg[f"预设队伍{lower}战斗轴"] = "B"
+                (self.root / "configs/TracklessRealmTask.json").write_text(json.dumps(cfg))
+                args.expected_latest = None
+                self.confirm()
+                submitted = wf.submit(args)
+                self.assertEqual(submitted["plan_id"], args.expected_plan)
+                task = entries[-1]
+                task.config = {}
+                task.CONF_ROUTE, task.CONF_UPPER_TEAM, task.CONF_LOWER_TEAM = "route", "upper", "lower"
+                task.COMBAT_MAX_TIME = task.STATION_MAX_SECONDS = 600
+                for name in ("_check_station_team", "leave_station_if_inside", "_ensure_sound_ready",
+                             "start_rounds", "_reset_combat_state", "ensure_route_panel", "select_route"):
+                    setattr(task, name, Mock())
+
+                observed = []
+
+                def station_call(route, number, first, current=task, captured=observed):
+                    captured.append((route, number, first, current.config.copy()))
+                    raise ReachedStation
+
+                task.run_station = station_call
+                with self.assertRaises(ReachedStation):
+                    task.run()
+                config = {"route": "special", "upper": upper}
+                if lower is not None:
+                    config["lower"] = lower
+                self.assertEqual(observed, [("special", station, True, config)])
+                self.assertEqual(task._benchmark_teams, submitted["teams"])
+                self.assertEqual(task.config, {})
+                self.assertFalse(os.environ)
+                with patch.dict(os.environ, OK_NTE_BENCH_STATION="9"), self.assertRaises(ValueError):
+                    task.run()
+                task.leave_station_if_inside.assert_called_once()
+                with self.assertRaisesRegex(ValueError, "records changed"):
+                    wf.submit(args)
+            self.assertEqual(len(entries), 3)
 
     def test_incompatible_installed_loader_blocks_before_mcp(self):
         self.args.station = 11
@@ -175,6 +265,7 @@ class Workflow(unittest.TestCase):
             "mcp_reachable": True,
             "ready_for_baseline": True,
             "input_permissions": {"ready": True},
+            "runs": {"latest_run": None},
             "idle": True,
             "connection": {"pid": 4},
             "capture_ready": True, "pid": 4, "cached": False, "submitted": False,
@@ -1062,6 +1153,21 @@ class Workflow(unittest.TestCase):
         for group in history["source_groups"]:
             self.assertIn(group["source_id"], (dest / "history.csv").read_text("utf-8-sig"))
 
+    def test_formation_review_never_infers_restoration_from_occupancy(self):
+        self.run_data("lost", lower_avatar_slots_before=[1, 2], lower_avatar_slots=[1])
+        self.run_data("moved", lower_avatar_slots_before=[1], lower_avatar_slots=[2])
+        self.run_data("same", lower_avatar_slots_before=[1], lower_avatar_slots=[1])
+        self.run_data("legacy", lower_avatar_slots=[1])
+        ids = ["lost", "moved", "same", "legacy"]
+        report = wf.review(self.root, ids)
+        self.assertEqual(report["formation_review_ids"], ids)
+        review = report["formation_review"]
+        self.assertEqual(review["changed_ids"], ["lost", "moved"])
+        self.assertEqual(review["decreased_ids"], ["lost"])
+        self.assertEqual(review["unknown_ids"], ["legacy"])
+        self.assertEqual(review["post_exit_identity"], "unverified")
+        self.assertTrue(review["reopen_requires_authorization"])
+
     def test_optional_focus_review_is_local_and_does_not_vote(self):
         (self.run_data("first", lower_avatar_slots=[1, 2, 4]) / "focus").mkdir()
         self.run_data("unknown")
@@ -1324,6 +1430,7 @@ elif operation == "wait":
 else:
     assert operation in ("assert-idle", "preflight", "warmup")
     print(json.dumps({"connection":{"pid":42},"idle":True,"latest_run":None,
+                      "runs":{"latest_run":None},
                       "pid":42, "capture_ready":True, "cached":False, "submitted":False,
                       "input_permissions":{"ready":True},
                       "ready_for_baseline":True,"mcp_reachable":True}))
