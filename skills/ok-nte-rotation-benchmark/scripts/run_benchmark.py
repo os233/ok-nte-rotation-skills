@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import os
 from collections import deque
 from pathlib import Path
 
@@ -224,27 +223,34 @@ class Task(TracklessRealmTask):
     def _target_ids(self, line):
         return [row["char_id"] for row in self._benchmark_teams.get(line, ())]
 
-    def _prepare_terminal_line(self):
+    def _select_terminal_line(self):
+        if self._terminal_selected():
+            return True
         line = self._terminal_line
-        if getattr(self, "_prepared_lane", None) == line:
+        self.operate_click(self._row_x / 1920, self._active_rows[line] / 1080, after_sleep=0.7)
+        return self._terminal_selected()
+
+    def _prepare_terminal_line(self, *, verify_only=False):
+        line = self._terminal_line
+        if not verify_only and getattr(self, "_prepared_lane", None) == line:
             return bool(self._terminal_selected() and self._line_is_full(line))
-        if not self._terminal_selected():
-            self.operate_click(self._row_x / 1920, self._active_rows[line] / 1080, after_sleep=0.7)
-            if not self._terminal_selected():
-                return False
+        if not self._select_terminal_line():
+            return False
         target_ids = self._target_ids(line)
-        preset = self._preset_team(line)
         if self._line_is_full(line) and self._line_matches_target_roster(line, target_ids):
             self._formation_actions[line] = "matched_existing"
             self._prepared_lane = line
             self.log_info(f"TERMINAL formation={line}:matched_existing")
             return True
+        if verify_only:
+            raise RuntimeError(f"{line}: current four-slot lineup does not match; verify-only")
+        preset = self._preset_team(line)
         self.log_info(f"TERMINAL formation={line}:applying_preset_{preset}")
         if not TracklessRealmTask.ensure_preset_formation(self, lines=(line,)):
             if self._current_records.get(line) is not None and not self._reset_done.get(line):
                 raise RuntimeError(
                     f"{line} 未重置且现有阵容与预设队伍{preset}不一致\uff0c尝试换队未通过\uff1b"
-                    "可能因未重置被锁定或角色被其他行线占用\uff0c已中止且未执行重置"
+                    "可能因未重置被锁定或角色被其他行线占用\uff0c已中止且该行未执行重置"
                 )
             raise RuntimeError(f"{line} 套用预设队伍{preset}失败\uff0c已中止")
         if not self._terminal_selected() or not self._line_is_full(line):
@@ -488,21 +494,25 @@ class Task(TracklessRealmTask):
             if other != self._terminal_line and sec is not None
         ]
         target_cleared = (self._current_records or {}).get(self._terminal_line) is not None
+        self.log_info(f"TERMINAL loadout_conflict={self._terminal_line}")
+        reset_lines = [line for line in TERMINAL_ROWS if getattr(self, "_reset_done", {}).get(line)]
+        reset_summary = f"本轮已重置：{'、'.join(reset_lines)}" if reset_lines else "本轮未执行重置"
+        actions = f"{reset_summary}。未确认入场, 未点击弹窗重置。"
         if other_cleared:
             self.log_error(
                 "终点站开战被弧盘/空幕占用弹窗拦截：检测到已通关阵容"
                 f"（含其他路线：{'、'.join(other_cleared)}）的角色/弧盘/空幕变动或占用\uff0c"
-                "请在游戏内调整弧盘或空幕\uff0c或在获准后使用 --reset-lane all 重置冲突路线（未执行重置）"
+                f"请核对占用的角色或装备。{actions}"
             )
         elif target_cleared:
             self.log_error(
                 "终点站未重置开战被拦截：检测到已通关阵容的弧盘或空幕发生变动\uff0c"
-                "请在游戏内调整弧盘或空幕\uff0c或在获准后重置该关（未执行重置）"
+                f"{actions}"
             )
         else:
             self.log_error(
                 "终点站开战被弧盘/空幕占用弹窗拦截：检测到已通关阵容的弧盘或空幕发生变动\uff0c"
-                "请在游戏内调整弧盘或空幕\uff0c或在获准后重置冲突路线（未执行重置）"
+                f"{actions}"
             )
         raise RoundAbort("station loadout conflict")
 
@@ -757,17 +767,13 @@ class Task(TracklessRealmTask):
         return elapsed
 
     def leave_station_if_inside(self):
-        if self._allow_leave_station or os.getenv("OK_NTE_BENCH_ALLOW_LEAVE_STATION", "0") == "1":
+        if self._allow_leave_station:
             super().leave_station_if_inside()
             if self.read_wave() is not None or self.read_station_line():
                 raise RuntimeError("Failed to leave existing station")
             return
-        line = self.read_station_line()
-        if line:
-            raise RuntimeError(
-                f"Already inside station ({line}). Obtain user authorization before passing "
-                "--allow-leave-station or setting OK_NTE_BENCH_ALLOW_LEAVE_STATION=1"
-            )
+        if self.read_wave() is not None or self.read_station_line():
+            raise RuntimeError("Already inside station. Obtain user authorization for --allow-leave-station")
 
     def _load_team(self, count: int):
         overrides = (getattr(self, "_benchmark_overrides", None) or {}).get(self._rotation_line)
@@ -843,6 +849,16 @@ class Task(TracklessRealmTask):
             ):
                 raise RuntimeError("Terminal lane missing target portrait features")
 
+        verify_only = plan.get("formation_policy") == "verify-only"
+        if verify_only and not reset_lanes <= set(lane_keys):
+            raise RuntimeError("verify-only formation cannot reset a lane outside the challenge plan")
+        if verify_only and any(current[LANE_NAMES[side]] is not None for side in reset_order):
+            for side in lane_keys:
+                lane = self._terminal_line = LANE_NAMES[side]
+                self._station_rows = {lane: TERMINAL_ROWS[lane]}
+                if not self._prepare_terminal_line(verify_only=True):
+                    raise RuntimeError("Lane or lineup unconfirmed before reset")
+
         reset_performed = {side: False for side in dict.fromkeys((*lane_keys, *reset_order))}
         for side in reset_order:
             lane = LANE_NAMES[side]
@@ -851,10 +867,10 @@ class Task(TracklessRealmTask):
                 continue
             self._terminal_line = lane
             self._station_rows = {lane: TERMINAL_ROWS[lane]}
-            if not self._terminal_selected():
-                self.operate_click(self._row_x / 1920, self._active_rows[lane] / 1080, after_sleep=0.7)
-                if not self._terminal_selected():
-                    raise RuntimeError(f"Target lane not selected before reset: {lane}")
+            if not self._select_terminal_line():
+                raise RuntimeError(f"Target lane not selected before reset: {lane}")
+            if verify_only and not self._prepare_terminal_line(verify_only=True):
+                raise RuntimeError("Lane or lineup unconfirmed before reset")
             if self._terminal_records() != current:
                 raise RuntimeError("Lane or records changed before reset")
             current = self._clear_one(current)
@@ -871,7 +887,11 @@ class Task(TracklessRealmTask):
             self._loaded_lane = None
             self._prepared_lane = None
             self._reset_done.setdefault(lane, False)
-            if not self._prepare_terminal_line():
+            prepared = (
+                self._prepare_terminal_line(verify_only=True) if verify_only
+                else self._prepare_terminal_line()
+            )
+            if not prepared:
                 raise RuntimeError("Lane, lineup or records changed before challenge")
             if self._terminal_records() != current or not self._terminal_selected() or not self._line_is_full(lane):
                 raise RuntimeError("Lane, lineup or records changed before challenge")
@@ -973,8 +993,6 @@ class Task(TracklessRealmTask):
         plan = BENCHMARK_PLAN
         if not isinstance(plan, dict) or not plan.get("unified"):
             raise RuntimeError("Use workflow.py run with a confirmed preflight")
-        if os.getenv("OK_NTE_BENCH_ALLOW_LEAVE_STATION", "0") not in ("0", "1"):
-            raise ValueError("OK_NTE_BENCH_ALLOW_LEAVE_STATION must be 0 or 1")
         station = plan["station"]
         station_kind = plan["station_kind"]
         mode = plan["mode"]
@@ -1006,10 +1024,10 @@ class Task(TracklessRealmTask):
         self._actions = 0
         self._exit_sec = None
         self._station_quit_ok = False
-        self._allow_leave_station = bool(plan.get("allow_leave_station", False))
+        self._allow_leave_station = plan.get("allow_leave_station") is True
         self._lower_avatar_slots_before = None
         self._lower_avatar_slots = None
-        self._exit_after_upper = os.getenv("OK_NTE_BENCH_EXIT_AFTER_UPPER", "1") == "1"
+        self._exit_after_upper = mode == "upper"
         self._loaded_lane = None
         self._target = None
 

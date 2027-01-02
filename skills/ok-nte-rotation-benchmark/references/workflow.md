@@ -24,6 +24,13 @@ $job = & $ProjectPython @online @one --execute --expected-pid $check.pid --expec
 & $ProjectPython @online resume $job.run_id
 ```
 
+## 编队与退站边界
+
+- 终点站使用 `run --formation-policy verify-only` 核对现场四槽。四槽不符或无法确认时中止，重置前失败会保留原成绩。重置后重新核对，发现变化即中止。该模式禁止重置本轮不挑战的行线。
+- 默认 `apply-if-needed` 保留按需套用预设的流程。确认执行时沿用同一预检参数，编队策略变更需要重新预检。
+- 统一入口只有计划带 `--allow-leave-station` 才能退出任务开始前已在的站点。旧环境变量仅由兼容入口读取。任务完成后按统一入口的流程结算并退站。
+- `terminal` 与 `resume` 采用同一测轴证据标准。免重置复跑需要有效 HUD 计时，超时可作为有效样本单独判定。占用冲突按原运行 ID 核对已清除路线和入场状态。
+
 ## 设置路径
 
 示例从 ok-nte 宿主根目录运行。将 `$SkillRoot` 设为测轴技能目录，`$McpCli` 设为可信编排技能的 `scripts/mcp_cli.py` 路径。纯离线的 `prepare`、`review`、`history`、`terminal-plan` 无需设置 `$McpCli`。使用 Python 3.12，实机须用宿主解释器。

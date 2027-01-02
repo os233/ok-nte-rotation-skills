@@ -371,6 +371,9 @@ def unified_plan(args):
     if any(r not in LANE_NAMES for r in reset_set):
         raise ValueError("invalid reset-lane")
     reset_lanes = [side for side in LANE_NAMES if side in reset_set]
+    formation_policy = getattr(args, "formation_policy", "apply-if-needed")
+    if formation_policy == "verify-only" and kind != "terminal":
+        raise ValueError("verify-only formation requires a three-lane terminal station")
     if kind == "two_half" and reset_lanes:
         raise ValueError("reset-lane is only supported on three-lane terminal stations")
 
@@ -454,6 +457,9 @@ def unified_plan(args):
         requested_rotations = {LANE_NAMES[target_side]: chosen_rotation} if chosen_rotation else {}
         versions = {LANE_NAMES[target_side]: chosen_version} if chosen_version else {}
 
+    if formation_policy == "verify-only" and not reset_set <= set(lanes):
+        raise ValueError("verify-only formation cannot reset a lane outside the challenge plan")
+
     if args.execute and (not args.expected_pid or not args.expected_latest):
         raise ValueError("execution requires expected-pid and expected-latest from preflight")
 
@@ -470,6 +476,7 @@ def unified_plan(args):
         "middle_team": middle_team,
         "lower_team": lower_team,
         "reset_lanes": reset_lanes,
+        "formation_policy": formation_policy,
         "allow_leave_station": bool(getattr(args, "allow_leave_station", False)),
         "plugin_version": layout["plugin_version"],
         "plugin_sha256": layout["plugin_sha256"],
@@ -1046,8 +1053,13 @@ def resume(args):
                     detected_mode = read_result(status_path.parent, status_data).get("mode")
             except (OSError, ValueError):
                 detected_mode = None
-    if getattr(args, "lane", None) or detected_mode in ("lane", "terminal_all"):
-        from terminal import read_run
+    from terminal import evidence_accepted, has_terminal_baseline, read_run
+
+    failed_terminal = (
+        result["status"] != "succeeded"
+        and has_terminal_baseline(args.project / "logs/mcp" / rid)
+    )
+    if getattr(args, "lane", None) or detected_mode in ("lane", "terminal_all") or failed_terminal:
 
         audit = mcp(args, "audit", rid)
         if (audit.get("scope") != "local" or audit.get("submitted") is not False
@@ -1056,15 +1068,7 @@ def resume(args):
         row = read_run(args.project / "logs/mcp" / rid, audit["runs"][0])
         if getattr(args, "lane", None) and row["lane"] != LANE_NAMES[args.lane]:
             raise ValueError("wrong lane receipt")
-        exit_ok = (
-            row.get("exited_to_platform") is None and row.get("exit_sec") is None
-        ) or row.get("exited_to_platform") is True
-        if row.get("mode") == "terminal_all":
-            accepted = bool(
-                row["rotation_verified"] and len(row.get("loaded") or []) == 3 and exit_ok
-            )
-        else:
-            accepted = row["lane_sec"] is not None and row["rotation_verified"] and exit_ok
+        accepted = evidence_accepted(row)
         return {**row, "idle": True, "pid": pid, "accepted": accepted,
                 "focus": focus}, 0 if accepted else 4
     if result.get("status") != "succeeded":
@@ -1235,6 +1239,10 @@ def main(argv=None):
     unified.add_argument("--upper-version")
     unified.add_argument("--middle-version")
     unified.add_argument("--lower-version")
+    unified.add_argument(
+        "--formation-policy", choices=("apply-if-needed", "verify-only"), default="apply-if-needed",
+        help="verify-only: require the existing four-slot lineup at the three-lane terminal",
+    )
     unified.add_argument("--reset-lane", action="append", choices=(*LANE_NAMES, "all"), default=[])
     unified.add_argument(
         "--allow-leave-station",

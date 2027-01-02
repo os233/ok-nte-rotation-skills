@@ -655,6 +655,52 @@ class UnifiedBenchmarkTests(unittest.TestCase):
         self.assertEqual(result["hud_seconds"], 78)
         self.assertEqual(result["times"], after)
 
+    def test_verify_only_checks_lineup_before_reset_and_before_challenge(self):
+        plan = workflow.local_plan(self._run_args(
+            formation_policy="verify-only", reset_lane=["upper"],
+        ))
+        applying = workflow.local_plan(self._run_args(reset_lane=["upper"]))
+        self.assertNotEqual(workflow.fingerprint(plan), workflow.fingerprint(applying))
+        with self.assertRaisesRegex(ValueError, "outside the challenge plan"):
+            workflow.local_plan(self._run_args(
+                formation_policy="verify-only", reset_lane=["all"],
+            ))
+
+        ns, host, _ = self._load_runtime()
+        before = {"上行线": 80, "中行线": 90, "下行线": None}
+        cleared = {**before, "上行线": None}
+        for matches, reset, fight in (
+            ([False], False, False),
+            ([True, False], False, False),
+            ([True, True, False], True, False),
+            ([True, True, True], True, True),
+        ):
+            with self.subTest(matches=matches):
+                task = ns["Task"]()
+                task._open_terminal = Mock(return_value=before)
+                task._check_bindings = Mock(return_value=self.db["characters"])
+                task._benchmark_teams = plan["teams"]
+                task._terminal_selected = Mock(return_value=True)
+                task._terminal_records = Mock(side_effect=[before, cleared])
+                task._line_is_full = Mock(return_value=True)
+                task._benchmark_portraits_match = Mock(side_effect=matches)
+                task._clear_one = Mock(return_value=cleared)
+                task._challenge_terminal_line = Mock(side_effect=RuntimeError("challenge stub"))
+                task._formation_actions = {}
+                task._reset_done = {}
+                task._halves = {"upper": SimpleNamespace()}
+                task.clock = Mock()
+                task.log_info = Mock()
+                with patch.object(host, "ensure_preset_formation") as apply, self.assertRaisesRegex(
+                    RuntimeError, "challenge stub" if fight else "verify-only",
+                ):
+                    task._run_terminal_plan(plan, sound=False)
+                apply.assert_not_called()
+                self.assertEqual(task._clear_one.call_count, int(reset))
+                self.assertEqual(task._challenge_terminal_line.call_count, int(fight))
+                if fight:
+                    task._challenge_terminal_line.assert_called_once_with("上行线", cleared, 0, 0)
+
     def test_terminal_explicit_reset_clears_before_applying_preset(self):
         plan = workflow.local_plan(self._run_args(reset_lane=["upper"]))
         plan["unified"] = True
@@ -901,8 +947,10 @@ class UnifiedBenchmarkTests(unittest.TestCase):
             "version": "1.0.21", "before": before, "times": after_all,
             "sound_actions": 12, "sources": sources, "rotation_id": plan_all["rotation_id"],
             "lanes": {
-                "upper": {"hud_seconds": 62, "no_reset": True},
-                "middle": {"hud_seconds": 88, "no_reset": True},
+                "upper": {"hud_first": "05:00", "hud_last": "03:58",
+                          "hud_sample_count": 10, "hud_seconds": 62, "no_reset": True},
+                "middle": {"hud_first": "05:00", "hud_last": "03:32",
+                           "hud_sample_count": 10, "hud_seconds": 88, "no_reset": True},
                 "lower": {"hud_seconds": 110, "no_reset": False},
             },
             "formation_actions": {"上行线": "matched_existing", "中行线": "matched_existing", "下行线": "applied_preset_3"},
@@ -935,6 +983,36 @@ class UnifiedBenchmarkTests(unittest.TestCase):
             receipt_all, rc_all = workflow.resume(resume_all)
         self.assertEqual(rc_all, 0)
         self.assertTrue(receipt_all["accepted"])
+
+        review_args = SimpleNamespace(project=self.root, ids=["ta1"])
+        for mutation in ("rotation_id", "impl_id", "missing_hud", "forged_no_reset", "over_time"):
+            with self.subTest(mutation=mutation):
+                changed = json.loads(json.dumps(result_all))
+                if mutation == "rotation_id":
+                    changed["rotation_id"] = "0" * 64
+                elif mutation == "impl_id":
+                    changed["sources"][0]["impl_id"] = "builtin:Wrong"
+                elif mutation == "missing_hud":
+                    del changed["lanes"]["upper"]["hud_last"]
+                elif mutation == "forged_no_reset":
+                    changed["lanes"]["upper"] = {"no_reset": False}
+                else:
+                    changed["lanes"]["upper"].update(hud_last="02:25", hud_seconds=155)
+                (folder_all / "status.json").write_text(json.dumps({
+                    "run_id": "ta1", "state": "succeeded", "result": changed,
+                }), encoding="utf8")
+
+                report, review_rc = terminal.review(review_args, audit_all)
+                with patch.object(workflow, "mcp", side_effect=[
+                    {"run_id": "ta1", "status": "succeeded"}, ready, audit_all,
+                ]):
+                    receipt, resume_rc = workflow.resume(resume_all)
+                if mutation == "over_time":
+                    self.assertEqual((review_rc, resume_rc, receipt["accepted"]), (0, 0, True))
+                    self.assertIs(receipt["qualified"], False)
+                else:
+                    self.assertEqual(report["inspect_ids"], ["ta1"])
+                    self.assertEqual((review_rc, resume_rc, receipt["accepted"]), (2, 4, False))
 
     def test_workflow_run_compiles_single_unified_script_and_monitored_entry(self):
         (self.root / "mcp_focus.py").write_text(
@@ -1136,12 +1214,13 @@ class UnifiedBenchmarkTests(unittest.TestCase):
 
         ns, _, _ = self._load_runtime(host_cls=Host)
 
-        def trigger(records):
+        def trigger(records, reset_done=None):
             Host._ocr_text = Mock(side_effect=[body_full, btns_full, body_full, btns_full])
             Host.operate_click.reset_mock()
             task = ns["Task"]()
             task._terminal_line = "上行线"
             task._current_records = records
+            task._reset_done = reset_done or {}
             task._load_miss_count = 1
             task._load_conflict_hits = 0
             errors = []
@@ -1155,7 +1234,7 @@ class UnifiedBenchmarkTests(unittest.TestCase):
 
         cross_msg = trigger({"上行线": None, "中行线": 139, "下行线": 33})
         self.assertIn("其他路线：中行线、下行线", cross_msg)
-        self.assertIn("--reset-lane all", cross_msg)
+        self.assertIn("未点击弹窗重置", cross_msg)
         self.assertIn("未执行重置", cross_msg)
 
         target_msg = trigger({"上行线": 51, "中行线": None, "下行线": None})
@@ -1166,6 +1245,50 @@ class UnifiedBenchmarkTests(unittest.TestCase):
         self.assertNotIn("其他路线", cleared_msg)
         self.assertNotIn("未重置开战被拦截", cleared_msg)
         self.assertIn("未执行重置", cleared_msg)
+
+        already_reset = trigger(
+            {"上行线": None, "中行线": 139, "下行线": 33}, {"上行线": True},
+        )
+        self.assertIn("本轮已重置：上行线", already_reset)
+        self.assertIn("未点击弹窗重置", already_reset)
+        self.assertNotIn("未执行重置", already_reset)
+
+    def test_terminal_review_reports_actions_before_failed_challenge(self):
+        rid = "conflict-after-reset"
+        folder = self.root / "logs/mcp" / rid
+        folder.mkdir(parents=True)
+        before = {"上行线": 51, "中行线": 139, "下行线": None}
+        cleared = {**before, "上行线": None}
+        (folder / "status.json").write_text(json.dumps({
+            "state": "failed", "run_id": rid, "result": None,
+        }), encoding="utf8")
+        (folder / "run.log").write_text(
+            f"00:00:00.000 INFO Task:TERMINAL version=1.0.21 before={before}\n"
+            "00:00:01.000 INFO Task:TERMINAL target=上行线 reset=True allow_no_reset=True preset=2\n"
+            f"00:00:02.000 INFO Task:TERMINAL cleared={cleared}\n"
+            "00:00:03.000 INFO Task:TERMINAL formation=上行线:applying_preset_2\n"
+            "00:00:04.000 INFO Task:TERMINAL loadout_conflict=上行线\n",
+            encoding="utf8",
+        )
+        audit = {"scope": "local", "submitted": False, "runs": [{"run_id": rid, "state": "failed"}]}
+        args = SimpleNamespace(project=self.root, ids=[rid])
+        report, code = terminal.review(args, audit)
+        self.assertEqual((code, report["inspect_ids"]), (2, [rid]))
+        row = report["runs"][0]
+        self.assertEqual(row["cleared_lanes"], ["上行线"])
+        self.assertEqual(row["formation_action"], "applying_preset_2")
+        self.assertEqual(row["loadout_conflict_lane"], "上行线")
+        self.assertEqual(row["loaded"], [])
+
+        resume_args = SimpleNamespace(project=self.root, cli=self.cli, run_id=rid, lane=None, timeout=60)
+        ready = {"idle": True, "mcp_reachable": True, "connection": {"pid": 42}}
+        with patch.object(workflow, "mcp", side_effect=[
+            {"run_id": rid, "status": "failed"}, ready, audit,
+        ]):
+            resumed, resume_code = workflow.resume(resume_args)
+        self.assertEqual((resume_code, resumed["accepted"]), (4, False))
+        self.assertEqual(resumed["cleared_lanes"], row["cleared_lanes"])
+        self.assertEqual(resumed["loadout_conflict_lane"], row["loadout_conflict_lane"])
 
     def test_terminal_read_run_supports_upfront_multi_lane_resets(self):
         plan_one = workflow.local_plan(self._run_args(reset_lane=["all"]))
@@ -1285,10 +1408,14 @@ class UnifiedBenchmarkTests(unittest.TestCase):
         task = ns["Task"]()
         task.read_station_line = Mock(return_value="上行线")
         task.read_wave = Mock(return_value=(1, 1))
-        with patch.dict("os.environ", {"OK_NTE_BENCH_ALLOW_LEAVE_STATION": "0"}, clear=False):
-            with self.assertRaisesRegex(RuntimeError, "--allow-leave-station"):
-                task.leave_station_if_inside()
-            Host.leave_station_if_inside.assert_not_called()
+        with patch.dict("os.environ", {"OK_NTE_BENCH_ALLOW_LEAVE_STATION": "1"}, clear=False):
+            for line, wave in (("上行线", None), (None, (1, 1))):
+                with self.subTest(line=line, wave=wave):
+                    task.read_station_line.return_value = line
+                    task.read_wave.return_value = wave
+                    with self.assertRaisesRegex(RuntimeError, "--allow-leave-station"):
+                        task.leave_station_if_inside()
+                    Host.leave_station_if_inside.assert_not_called()
 
             task._allow_leave_station = True
             # Still inside station after exit attempt -> fail fast.

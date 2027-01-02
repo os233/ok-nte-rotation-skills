@@ -5,11 +5,12 @@ import json
 import math
 import re
 
-from rotation_guard import rotation_verified
+from rotation_guard import LANE_NAMES, rotation_verified
 from summarize_benchmark import hud_duration, parse_result, read_result, seconds, task_log_lines
 
-LANES = ("上行线", "中行线", "下行线")
+LANES = tuple(LANE_NAMES.values())
 ENTRY = re.compile(r"^\d{2}:\d{2}:\d{2}\.\d{3} INFO Task:(?:REAL\d+|TERMINAL) (.+)$")
+BASELINE = re.compile(r"version=(\d+\.\d+\.\d+) before=(\{.*\})")
 BALANCE = re.compile(r"(?:current|after action)=SupplyPanel\(name='[^']+', balance=(\d{1,6}),")
 
 
@@ -79,6 +80,27 @@ def _parse_reset_lanes(raw):
     return set(parsed)
 
 
+def has_terminal_baseline(directory):
+    path = directory / "run.log"
+    if not path.is_file():
+        return False
+    with path.open(encoding="utf-8-sig", errors="replace") as stream:
+        return any(
+            (event := ENTRY.match(line)) and BASELINE.fullmatch(event[1])
+            for line in task_log_lines(stream)
+        )
+
+
+def measured_hud_seconds(result):
+    count = result.get("hud_sample_count")
+    if type(count) is not int or count < 2:
+        return None
+    duration = hud_duration(result.get("hud_first"), result.get("hud_last"), count)
+    if "hud_seconds" in result and result["hud_seconds"] != duration:
+        return None
+    return duration
+
+
 def read_run(directory, audit):
     data = json.loads((directory / "status.json").read_text("utf-8-sig"))
     if (not isinstance(data, dict) or data.get("run_id") != directory.name
@@ -90,6 +112,8 @@ def read_run(directory, audit):
     target = reset = cleared = None
     authorized_resets = None
     cleared_lanes = []
+    formations = {}
+    conflict_lane = None
     reset_state = None
     allow_no_reset = False
     is_terminal_all = False
@@ -106,7 +130,7 @@ def read_run(directory, audit):
             if not match:
                 continue
             event = match[1]
-            if start := re.fullmatch(r"version=(\d+\.\d+\.\d+) before=(\{.*\})", event):
+            if start := BASELINE.fullmatch(event):
                 if before is not None or after is not None:
                     raise ValueError("ambiguous terminal baseline")
                 version, before = start[1], parse_result(start[2])
@@ -175,6 +199,12 @@ def read_run(directory, audit):
                 ):
                     raise ValueError("lane load without verified baseline")
                 loaded.append(lane[1])
+            elif formation := re.fullmatch(
+                r"formation=(上行线|中行线|下行线):(matched_existing|applying_preset_[1-6])", event
+            ):
+                formations[formation[1]] = formation[2]
+            elif conflict := re.fullmatch(r"loadout_conflict=(上行线|中行线|下行线)", event):
+                conflict_lane = conflict[1]
             elif event.startswith("supply button="):
                 requested = True
             elif balance := BALANCE.match(event):
@@ -205,16 +235,15 @@ def read_run(directory, audit):
     post_reset_changed = [lane for lane in LANES if after and baseline[lane] != after[lane]]
     lane_sec = None
     outcome = None
-    hud_sec = hud_duration(
-        result.get("hud_first"), result.get("hud_last"), result.get("hud_sample_count")
-    )
+    hud_sec = measured_hud_seconds(result)
     no_reset_rerun = False
     if is_terminal_all or result.get("mode") == "terminal_all":
-        if not is_terminal_all or result.get("mode") != "terminal_all":
+        if not is_terminal_all or result.get("mode", "terminal_all") != "terminal_all":
             raise ValueError("terminal_all receipt mismatch")
         if data["state"] == "succeeded":
             if (
-                result.get("status") != "terminal_cleared"
+                result.get("mode") != "terminal_all"
+                or result.get("status") != "terminal_cleared"
                 or loaded != list(LANES)
                 or len(combat) < 3
             ):
@@ -228,20 +257,18 @@ def read_run(directory, audit):
             and rotation_verified(result)
         )
         lanes_data = result.get("lanes") or {}
-        qualified = None
-        if after is not None and lanes_data:
-            qualified = all(
-                (
-                    (lanes_data.get(side, {}).get("hud_seconds") if lanes_data.get(side, {}).get("no_reset") else after[lane_name])
-                    is not None
-                    and (
-                        lanes_data.get(side, {}).get("hud_seconds")
-                        if lanes_data.get(side, {}).get("no_reset")
-                        else after[lane_name]
-                    ) < 150
-                )
-                for side, lane_name in (("upper", "上行线"), ("middle", "中行线"), ("lower", "下行线"))
-            )
+        lane_seconds = {}
+        if after is not None and isinstance(lanes_data, dict):
+            for side, lane_name in LANE_NAMES.items():
+                lane_result = lanes_data.get(side)
+                if not isinstance(lane_result, dict) or after[lane_name] is None:
+                    continue
+                if baseline[lane_name] is None:
+                    lane_seconds[lane_name] = after[lane_name]
+                elif allow_no_reset:
+                    lane_seconds[lane_name] = measured_hud_seconds(lane_result)
+        timing_complete = all(lane_seconds.get(lane) is not None for lane in LANES)
+        qualified = all(sec < 150 for sec in lane_seconds.values()) if timing_complete else None
         return {
             "run_id": directory.name, "state": data["state"], "mode": "terminal_all",
             "plugin_version": version, "lane": None, "lane_sec": None,
@@ -251,8 +278,10 @@ def read_run(directory, audit):
             "sources": rotation_evidence(result),
             "rotation_verified": verified,
             "qualified": qualified,
+            "timing_complete": timing_complete,
             "lanes": lanes_data,
-            "formation_actions": result.get("formation_actions"),
+            "formation_actions": result.get("formation_actions", formations),
+            "loadout_conflict_lane": conflict_lane,
             "reset_performed": result.get("reset_performed"),
             "exited_to_platform": exited_to_platform,
             "exit_sec": exit_sec,
@@ -311,7 +340,8 @@ def read_run(directory, audit):
         "saved_before": before[target] if target else None,
         "saved_after": after[target] if target and after else None,
         "record_updated": (after[target] != before[target]) if target and after else None,
-        "formation_action": result.get("formation_action"),
+        "formation_action": result.get("formation_action", formations.get(target)),
+        "loadout_conflict_lane": conflict_lane,
         "preset": result.get("preset", preset),
         "exited_to_platform": exited_to_platform,
         "exit_sec": exit_sec,
@@ -332,20 +362,26 @@ def read_run(directory, audit):
     }
 
 
+def evidence_accepted(row):
+    if row["state"] != "succeeded" or row["verify_supply"] or row["loadout_conflict_lane"]:
+        return False
+    if row["exited_to_platform"] is not True and (
+        row["exited_to_platform"] is not None or row["exit_sec"] is not None
+    ):
+        return False
+    if row.get("mode") == "terminal_all":
+        return row["rotation_verified"] and row["timing_complete"]
+    if row["lane"]:
+        return row["rotation_verified"] and row["lane_sec"] is not None
+    return not row["pending"]
+
+
 def review(args, audit):
     if (audit.get("scope") != "local" or audit.get("submitted") is not False
             or [row.get("run_id") for row in audit["runs"]] != args.ids):
         raise ValueError("expected matching local MCP audit")
     rows = [read_run(args.project / "logs/mcp" / row["run_id"], row) for row in audit["runs"]]
-    inspect = [
-        row["run_id"] for row in rows
-        if row["state"] != "succeeded" or row["verify_supply"]
-        or (not row["rotation_verified"] if row["lane"] else row["pending"])
-        or (
-            not (row.get("exited_to_platform") is None and row.get("exit_sec") is None)
-            and row.get("exited_to_platform") is not True
-        )
-    ]
+    inspect = [row["run_id"] for row in rows if not evidence_accepted(row)]
     return {
         "scope": "local", "submitted": False, "runs": rows, "inspect_ids": inspect,
         "same_source": audit.get("same_source"),
