@@ -22,6 +22,7 @@ python -B -X utf8 skills/ok-nte-rotation-library/scripts/wish.py --brief '只读
 | --- | --- | --- |
 | “查黯星队，列出可能的阵容。” | [队伍经验库](skills/ok-nte-rotation-library/SKILL.md) | 查本地历史卡片。多队命中时先核对槽序 |
 | “给队伍五离线写轴，只交 ZIP，不安装。” | [写轴与验包](skills/ok-nte-rotation-authoring/README.md) | 确认角色和形态，写出动作与失败分支，校验目录和 ZIP |
+| “给测试包改名，附上写轴链接，准备工坊投稿。” | [改名、预览和发布](skills/ok-nte-rotation-authoring/README.md#工坊投稿) | 预览归组、版本和槽序，生成 ZIP 与 PR 正文。仅显式授权后对外投稿 |
 | “只审这个工坊包，找出旧接口和固定轴。” | [审包与迁移](skills/ok-nte-rotation-authoring/references/legacy-and-fixed-axis.md) | 静态阅读。未经审查的第三方 Python 不导入、不运行 |
 | “查早雾 E 的各级倍率。” | [技能检索](skills/ok-nte-rotation-authoring/references/skill-lookup.md) | 查公开页面需联网。实装等级以本人已核实的角色页为准 |
 | “按原 ID 看上次哪里慢，别动游戏。” | [日志复盘](skills/ok-nte-rotation-benchmark/README.md) | 先分站型，再看采样、动作与告警。缺证据就标未知 |

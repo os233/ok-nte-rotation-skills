@@ -1,6 +1,6 @@
 ---
 name: ok-nte-rotation-authoring
-description: 批量查询异环角色主动与被动技能、各技能不同等级的倍率、技能名、技能机制、分段倍率、等级成长和冷却，回答某角色 E/Q 怎么用。离线验包、校验轴包与 Planner 签名。Write, review, port, or debug ok-nte combat rotations (轴/出招表/轮转) and external character packages. Use when asked to create a team rotation, add or modify a character's combat_plan, explain how to write 轴, adapt a Workshop community plan, or diagnose a rotation that drops actions or fights the planner. Covers the current no-context planner API, role profiles, action registration, routes, reservations, windows, fixed-axis scripts, classification of downloaded plans, and verification.
+description: 批量查询异环角色主动与被动技能、各技能不同等级的倍率、技能名、技能机制、分段倍率、等级成长和冷却，回答某角色 E/Q 怎么用。工坊投稿、发布轴包、改方案名、自动附写轴链接、离线验包与校验 Planner 签名。Write, review, port, or debug ok-nte combat rotations (轴/出招表/轮转) and external character packages. Use when asked to create a team rotation, add or modify a character's combat_plan, explain how to write 轴, adapt a Workshop community plan, or diagnose a rotation that drops actions or fights the planner. Covers the current no-context planner API, role profiles, action registration, routes, reservations, windows, fixed-axis scripts, classification of downloaded plans, and verification.
 ---
 
 # ok-nte 轮转开发
@@ -60,6 +60,12 @@ python -B scripts/validate_package.py $PackageZip --against $PackageDir --check-
 两次检查之间只把清单和声明的源码放在 ZIP 根目录。检查器只做静态检查，无法确认运行时兼容性或代码安全。交付时列出宿主版本假设、槽位、动作顺序、失败分支、验证结果和未实测项。实机另按[测轴流程](../ok-nte-rotation-benchmark/SKILL.md)取得授权。
 
 交付前用 `--check-hooks` 检查声明类直接定义的同步实例方法。`describe_role`、`combat_plan`、`combat_policies` 只接收 self，`switch_in_guard` 共三个位置参数。允许继承缺省实现。另按工厂调用核对 `__init__` 能否接收两个位置参数及 `char_id`、`confidence` 关键字，并检查 `perform()` 和直接绑定的 `entry` 方法能否同步无参调用。`--against` 逐字节核对两边清单和源码，换行差异也会失败。静态编译在内存中完成，不执行包内代码。准备实测时记录版本、预设、唯一改动和基线 ID。
+
+## 工坊投稿与改名
+
+按[工坊投稿](README.md#工坊投稿)运行 `scripts/prepare_workshop.py`，先预览再写入新目录。首发把测试名和临时作者改为公开名称与确认的作者，去掉私人队号和路径。迭代保留作者与方案名，提升版本。只改 ZIP 名用 `--filename`。变更归组前核对原方案，禁止覆盖旧包。
+
+默认在包内描述和 PR 正文附写轴 Skill 与教程链接。核对实际槽序、源码、公开说明、目录冲突和未合并投稿。发布须有本次授权，只提目标 ZIP 到工坊 `main`，回读远端文件和检查结果。分开报告 PR、合并和客户端可见状态。
 
 ## 既有包审查与迁移
 
